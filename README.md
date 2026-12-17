@@ -43,7 +43,7 @@ A clean, modern Material 3 Android utility for inspecting, multiplexing, trimmin
 
 ### Option A: Install Pre-Built APK (Recommended)
 1. Go to the [**Releases**](../../releases) section of this repository.
-2. Download the latest `MKVDroid.apk` file on your Android device (Android 8.0 / API 26 or newer).
+2. Download the latest `MKVDroid.apk` file on your Android device (Android 7.0 / API 24 or newer).
 3. Open the downloaded file and allow installation from your browser/file manager if prompted.
 
 ### Option B: Build from Source
