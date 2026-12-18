@@ -33,6 +33,14 @@ android {
     buildFeatures {
         compose = true
     }
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = true // set to false if you don't want the big all-in-one APK
+        }
+    }
 }
 
 dependencies {
