@@ -46,9 +46,11 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -319,6 +321,20 @@ object MkvIcons {
                 moveTo(19f, 12f)
                 arcTo(7f, 7f, 0f, true, true, 16.5f, 6.6f)
                 moveTo(19f, 4f); lineTo(19f, 8.5f); lineTo(14.5f, 8.5f)
+            }
+        }.build()
+    }
+
+    val Copy: ImageVector by lazy {
+        ImageVector.Builder("Copy", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(9f, 9f); lineTo(19f, 9f); lineTo(19f, 20f); lineTo(9f, 20f); close()
+                moveTo(5f, 15f); lineTo(5f, 4f); lineTo(15f, 4f)
             }
         }.build()
     }
@@ -1725,7 +1741,13 @@ fun ToolsScreen(
     onHeaderOutputNameChange: (String) -> Unit,
     onEditHeaderTrack: (MediaTrack) -> Unit,
     onApplyHeaderEdits: () -> Unit,
-    infoDump: String
+    infoDump: String,
+    sources: List<SourceFile> = emptyList(),
+    tracks: List<MediaTrack> = emptyList(),
+    chapters: List<ChapterItem> = emptyList(),
+    tags: List<TagEntry> = emptyList(),
+    attachments: List<AttachmentItem> = emptyList(),
+    globalTitle: String = ""
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Box(
@@ -1742,22 +1764,39 @@ fun ToolsScreen(
             )
         }
 
-        when (section) {
-            ToolsSection.HEADER_EDITOR -> HeaderEditorSubScreen(
-                headerSource = headerSource,
-                headerTracks = headerTracks,
-                headerTitle = headerTitle,
-                headerOutputName = headerOutputName,
-                canUseCurrentSource = canUseCurrentSource,
-                isProcessing = isProcessing,
-                onPickFile = onPickHeaderFile,
-                onUseCurrentSource = onLoadCurrentForHeaderEdit,
-                onTitleChange = onHeaderTitleChange,
-                onOutputNameChange = onHeaderOutputNameChange,
-                onEditTrack = onEditHeaderTrack,
-                onApplyEdits = onApplyHeaderEdits
-            )
-            ToolsSection.MEDIA_INFO -> MediaInfoSubScreen(infoDump = infoDump)
+        AnimatedContent(
+            targetState = section,
+            transitionSpec = {
+                fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+            },
+            label = "tools_section_transition",
+            modifier = Modifier.fillMaxSize()
+        ) { target ->
+            when (target) {
+                ToolsSection.HEADER_EDITOR -> HeaderEditorSubScreen(
+                    headerSource = headerSource,
+                    headerTracks = headerTracks,
+                    headerTitle = headerTitle,
+                    headerOutputName = headerOutputName,
+                    canUseCurrentSource = canUseCurrentSource,
+                    isProcessing = isProcessing,
+                    onPickFile = onPickHeaderFile,
+                    onUseCurrentSource = onLoadCurrentForHeaderEdit,
+                    onTitleChange = onHeaderTitleChange,
+                    onOutputNameChange = onHeaderOutputNameChange,
+                    onEditTrack = onEditHeaderTrack,
+                    onApplyEdits = onApplyHeaderEdits
+                )
+                ToolsSection.MEDIA_INFO -> MediaInfoSubScreen(
+                    infoDump = infoDump,
+                    sources = sources,
+                    tracks = tracks,
+                    chapters = chapters,
+                    tags = tags,
+                    attachments = attachments,
+                    globalTitle = globalTitle
+                )
+            }
         }
     }
 }
@@ -1879,25 +1918,751 @@ private fun HeaderEditorSubScreen(
     }
 }
 
+private enum class InspectorCategory(val label: String) {
+    ALL("All"),
+    VIDEO("Video"),
+    AUDIO("Audio"),
+    SUBTITLE("Subs"),
+    META("Meta")
+}
+
+private enum class InspectorSort(val label: String) {
+    INDEX("Stream #"),
+    TYPE("Type"),
+    LANGUAGE("Language"),
+    BITRATE("Bitrate")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MediaInfoSubScreen(infoDump: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+private fun MediaInfoSubScreen(
+    infoDump: String,
+    sources: List<SourceFile>,
+    tracks: List<MediaTrack>,
+    chapters: List<ChapterItem>,
+    tags: List<TagEntry>,
+    attachments: List<AttachmentItem>,
+    globalTitle: String
+) {
+    val clipboard = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
+    var showRaw by remember { mutableStateOf(false) }
+    var copiedRaw by remember { mutableStateOf(false) }
+    var category by remember { mutableStateOf(InspectorCategory.ALL) }
+    var sortMode by remember { mutableStateOf(InspectorSort.TYPE) }
+    val expandedSources = remember { mutableStateMapOf<String, Boolean>() }
+
+    val videoCount = remember(tracks) { tracks.count { it.type == "video" } }
+    val audioCount = remember(tracks) { tracks.count { it.type == "audio" } }
+    val subCount = remember(tracks) { tracks.count { it.type == "subtitle" } }
+    val metaCount = chapters.size + tags.size + attachments.size
+    val totalSizeBytes = remember(sources, attachments) {
+        sources.sumOf { it.sizeBytes } + attachments.sumOf { it.sizeBytes }
+    }
+
+    LaunchedEffect(copiedRaw) {
+        if (copiedRaw) {
+            kotlinx.coroutines.delay(1800L)
+            copiedRaw = false
+        }
+    }
+
+    fun typeRank(type: String): Int = when (type) {
+        "video" -> 0
+        "audio" -> 1
+        "subtitle" -> 2
+        else -> 3
+    }
+
+    fun sortTracks(list: List<MediaTrack>): List<MediaTrack> = when (sortMode) {
+        InspectorSort.INDEX -> list.sortedBy { it.streamIndex }
+        InspectorSort.TYPE -> list.sortedWith(compareBy({ typeRank(it.type) }, { it.streamIndex }))
+        InspectorSort.LANGUAGE -> list.sortedWith(compareBy({ it.language.lowercase(Locale.US) }, { typeRank(it.type) }, { it.streamIndex }))
+        InspectorSort.BITRATE -> list.sortedWith(compareByDescending<MediaTrack> { it.bitrateBps }.thenBy { it.streamIndex })
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(MkvIcons.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-            Text("Container & Stream Inspector", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        MkvIcons.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        "Container & Stream Inspector",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = !showRaw,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showRaw = false
+                        },
+                        label = { Text("Structured", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    FilterChip(
+                        selected = showRaw,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showRaw = true
+                        },
+                        label = { Text("Raw", style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
         }
-        Card(modifier = Modifier.fillMaxWidth()) {
+
+        if (showRaw) {
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Raw FFprobe Summary",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            TextButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(infoDump))
+                                    copiedRaw = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                            ) {
+                                Icon(
+                                    if (copiedRaw) MkvIcons.Check else MkvIcons.Copy,
+                                    contentDescription = "Copy raw output",
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(if (copiedRaw) "Copied" else "Copy")
+                            }
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = infoDump,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                modifier = Modifier
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(12.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (sources.isEmpty() && tracks.isEmpty() && metaCount == 0) {
+            item {
+                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            MkvIcons.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(30.dp)
+                        )
+                        Text(
+                            "No Media Loaded Yet",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "Add MKV, MP4, audio, or subtitle files in Muxer to inspect categorized container stats, streams, bitrates, chapters, and tags.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
+            item {
+                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            InspectorStatBox(
+                                label = "Files",
+                                value = "${sources.size}",
+                                modifier = Modifier.weight(1f)
+                            )
+                            InspectorStatBox(
+                                label = "Streams",
+                                value = "${tracks.size}",
+                                modifier = Modifier.weight(1f)
+                            )
+                            InspectorStatBox(
+                                label = "Total Size",
+                                value = if (totalSizeBytes > 0L) MkvEngine.formatBytes(totalSizeBytes) else "—",
+                                modifier = Modifier.weight(1.2f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            InspectorBadge("Video: $videoCount", Color(0xFF4FC3F7))
+                            InspectorBadge("Audio: $audioCount", Color(0xFF81C784))
+                            InspectorBadge("Subs: $subCount", Color(0xFFFFB74D))
+                            InspectorBadge("Chapters: ${chapters.size}", MaterialTheme.colorScheme.primary)
+                            InspectorBadge("Tags: ${tags.size}", MaterialTheme.colorScheme.primary)
+                            if (attachments.isNotEmpty()) {
+                                InspectorBadge("Attachments: ${attachments.size}", MaterialTheme.colorScheme.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        InspectorCategory.entries.forEach { cat ->
+                            val count = when (cat) {
+                                InspectorCategory.ALL -> tracks.size + metaCount
+                                InspectorCategory.VIDEO -> videoCount
+                                InspectorCategory.AUDIO -> audioCount
+                                InspectorCategory.SUBTITLE -> subCount
+                                InspectorCategory.META -> metaCount
+                            }
+                            FilterChip(
+                                selected = category == cat,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    category = cat
+                                },
+                                label = { Text("${cat.label} ($count)", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+
+                    if (category != InspectorCategory.META) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                "Sort:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(end = 2.dp)
+                            )
+                            InspectorSort.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = sortMode == mode,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        sortMode = mode
+                                    },
+                                    label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (category != InspectorCategory.META) {
+                itemsIndexed(sources, key = { _, src -> "insp_${src.id}" }) { sIdx, src ->
+                    val sourceTracks = tracks.filter { t ->
+                        t.sourceId == src.id && when (category) {
+                            InspectorCategory.ALL -> true
+                            InspectorCategory.VIDEO -> t.type == "video"
+                            InspectorCategory.AUDIO -> t.type == "audio"
+                            InspectorCategory.SUBTITLE -> t.type == "subtitle"
+                            InspectorCategory.META -> false
+                        }
+                    }
+                    if (category != InspectorCategory.ALL && sourceTracks.isEmpty()) return@itemsIndexed
+
+                    val isExpanded = expandedSources[src.id] ?: true
+                    val srcColor = colorForSource(src.colorIndex)
+                    val sortedTracks = sortTracks(sourceTracks)
+                    val effectiveBitrate = when {
+                        src.overallBitrateBps > 0L -> src.overallBitrateBps
+                        src.durationSec > 0.0 && src.sizeBytes > 0L -> ((src.sizeBytes * 8.0) / src.durationSec).toLong()
+                        else -> 0L
+                    }
+                    val containerBadge = src.formatName
+                        .substringBefore(',')
+                        .ifBlank { src.name.substringAfterLast('.', "file") }
+                        .uppercase(Locale.US)
+
+                    ElevatedCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(tween(220))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        expandedSources[src.id] = !isExpanded
+                                    },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(srcColor)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        src.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "${sourceTracks.size} stream${if (sourceTracks.size == 1) "" else "s"} • Tap to ${if (isExpanded) "collapse" else "expand"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                InspectorBadge(containerBadge, srcColor)
+                            }
+
+                            AnimatedVisibility(visible = isExpanded) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    // Container metadata grid
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            "CONTAINER",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            InspectorMetaCell(
+                                                label = "Format",
+                                                value = src.formatName.ifBlank { "Unknown" },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            InspectorMetaCell(
+                                                label = "Duration",
+                                                value = if (src.durationSec > 0.0) MkvEngine.formatTimestamp((src.durationSec * 1000.0).toLong()) else "Unknown",
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            InspectorMetaCell(
+                                                label = "File Size",
+                                                value = MkvEngine.formatBytes(src.sizeBytes),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            InspectorMetaCell(
+                                                label = "Overall Bitrate",
+                                                value = MkvEngine.formatBitrate(effectiveBitrate),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        if (sIdx == 0 && globalTitle.isNotBlank()) {
+                                            InspectorMetaCell(
+                                                label = "Segment Title",
+                                                value = globalTitle,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
+
+                                    // Streams grouped by category when sorted by Type, or flat sorted list otherwise
+                                    if (sortedTracks.isEmpty()) {
+                                        Text(
+                                            "No streams match the selected category.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    } else if (sortMode == InspectorSort.TYPE && category == InspectorCategory.ALL) {
+                                        val groups = listOf(
+                                            Triple("VIDEO", "video", Color(0xFF4FC3F7)),
+                                            Triple("AUDIO", "audio", Color(0xFF81C784)),
+                                            Triple("SUBTITLES", "subtitle", Color(0xFFFFB74D))
+                                        )
+                                        groups.forEach { (heading, typeKey, groupColor) ->
+                                            val groupItems = sortedTracks.filter { it.type == typeKey }
+                                            if (groupItems.isNotEmpty()) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Text(
+                                                        "$heading (${groupItems.size})",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = groupColor
+                                                    )
+                                                    groupItems.forEach { trk ->
+                                                        InspectorStreamRow(track = trk, accent = groupColor)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                "STREAMS (${sortedTracks.size}) • SORTED BY ${sortMode.label.uppercase(Locale.US)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            sortedTracks.forEach { trk ->
+                                                val accent = when (trk.type) {
+                                                    "video" -> Color(0xFF4FC3F7)
+                                                    "audio" -> Color(0xFF81C784)
+                                                    else -> Color(0xFFFFB74D)
+                                                }
+                                                InspectorStreamRow(track = trk, accent = accent)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if ((category == InspectorCategory.ALL || category == InspectorCategory.META) && metaCount > 0) {
+                item {
+                    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                "METADATA & EXTRAS",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+
+                            if (chapters.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        "Chapters (${chapters.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    chapters.sortedBy { it.startMs }.forEachIndexed { idx, ch ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                            shape = MaterialTheme.shapes.small,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    "${idx + 1}. ${ch.title}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    MkvEngine.formatTimestamp(ch.startMs),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (tags.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        "Global Tags (${tags.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    tags.sortedBy { it.key.lowercase(Locale.US) }.forEach { tag ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                            shape = MaterialTheme.shapes.small,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    tag.key.uppercase(Locale.US),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                Text(
+                                                    tag.value,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (attachments.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        "Attachments (${attachments.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    attachments.sortedBy { it.name.lowercase(Locale.US) }.forEach { att ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                            shape = MaterialTheme.shapes.small,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        att.name,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        att.mimeType,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    if (att.sizeBytes > 0L) MkvEngine.formatBytes(att.sizeBytes) else "—",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InspectorStatBox(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        shape = MaterialTheme.shapes.small,
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
             Text(
-                text = infoDump,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                modifier = Modifier.padding(14.dp)
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
             )
+            Text(
+                value,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun InspectorMetaCell(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        shape = MaterialTheme.shapes.small,
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+            Text(
+                value,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun InspectorBadge(text: String, color: Color) {
+    Surface(
+        color = color.copy(alpha = 0.14f),
+        shape = MaterialTheme.shapes.extraSmall,
+        border = BorderStroke(1.dp, color.copy(alpha = 0.35f))
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
+private fun InspectorStreamRow(track: MediaTrack, accent: Color) {
+    val flags = buildList {
+        if (!track.selected) add("Excluded")
+        if (track.isDefault) add("Default")
+        if (track.isForced) add("Forced")
+        if (track.isHearingImpaired) add("SDH")
+        if (track.isVisualImpaired) add("AD")
+        if (track.isCommentary) add("Commentary")
+        if (track.isOriginal) add("Original")
+        if (track.delayMs != 0L) add("Delay ${track.delayMs}ms")
+        if (track.stretchFactor.isNotBlank()) add("Stretch ${track.stretchFactor}")
+        if (track.aspectRatio.isNotBlank()) add("AR ${track.aspectRatio}")
+        if (track.rotation.isNotBlank()) add("Rot ${track.rotation}°")
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (track.selected) 0.48f else 0.25f),
+        shape = MaterialTheme.shapes.small,
+        border = BorderStroke(1.dp, accent.copy(alpha = if (track.selected) 0.28f else 0.12f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    "#${track.streamIndex}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
+                InspectorBadge(track.codec.uppercase(Locale.US), accent)
+                InspectorBadge(track.language.uppercase(Locale.US), MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.weight(1f))
+                if (track.bitrateBps > 0L) {
+                    Text(
+                        MkvEngine.formatBitrate(track.bitrateBps),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+            val metaLine = listOf(track.title, track.details)
+                .filter { it.isNotBlank() }
+                .joinToString(" • ")
+            if (metaLine.isNotBlank()) {
+                Text(
+                    metaLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (track.selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (flags.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    flags.forEach { flag ->
+                        val flagColor = if (flag == "Excluded") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                        InspectorBadge(flag, flagColor)
+                    }
+                }
+            }
         }
     }
 }

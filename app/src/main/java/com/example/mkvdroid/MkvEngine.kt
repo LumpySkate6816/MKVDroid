@@ -35,7 +35,8 @@ data class SourceFile(
     val colorIndex: Int,
     val durationSec: Double = 0.0,
     val formatName: String = "",
-    val sizeBytes: Long = 0L
+    val sizeBytes: Long = 0L,
+    val overallBitrateBps: Long = 0L
 )
 
 data class AttachmentItem(
@@ -607,6 +608,15 @@ object MkvEngine {
         }
     }
 
+    fun formatBitrate(bps: Long): String {
+        if (bps <= 0L) return "Unknown"
+        return when {
+            bps >= 1_000_000L -> String.format(Locale.US, "%.2f Mbps", bps / 1_000_000.0)
+            bps >= 1_000L -> String.format(Locale.US, "%.0f kbps", bps / 1_000.0)
+            else -> "$bps bps"
+        }
+    }
+
     fun shareOutputUri(context: Context, uriString: String, mimeType: String, fileName: String): Boolean {
         if (uriString.isBlank()) return false
         return try {
@@ -1057,18 +1067,26 @@ object MkvEngine {
             val durSec = info?.duration?.toDoubleOrNull() ?: 0.0
             val fmt = info?.format ?: "unknown"
             val fileSizeBytes = resolveFileSize(context, uri)
+            val probedBitrate = info?.bitrate?.toLongOrNull() ?: 0L
+            val overallBitrate = when {
+                probedBitrate > 0L -> probedBitrate
+                durSec > 0.0 && fileSizeBytes > 0L -> ((fileSizeBytes * 8.0) / durSec).toLong()
+                else -> 0L
+            }
             val src = SourceFile(
                 uri = uri,
                 name = fileName,
                 colorIndex = currentIdx,
                 durationSec = durSec,
                 formatName = fmt,
-                sizeBytes = fileSizeBytes
+                sizeBytes = fileSizeBytes,
+                overallBitrateBps = overallBitrate
             )
 
             summaryBuilder.appendLine("=== $fileName ===")
+            val brLabel = if (overallBitrate > 0L) " | Bitrate: ${formatBitrate(overallBitrate)}" else ""
             summaryBuilder.appendLine(
-                "Container: $fmt | Duration: ${formatTimestamp((durSec * 1000).toLong())} | Size: ${formatBytes(fileSizeBytes)}"
+                "Container: $fmt | Duration: ${formatTimestamp((durSec * 1000).toLong())} | Size: ${formatBytes(fileSizeBytes)}$brLabel"
             )
 
             if (startCount == 0 && newSources.isEmpty()) {

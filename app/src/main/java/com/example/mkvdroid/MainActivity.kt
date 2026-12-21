@@ -1085,7 +1085,13 @@ fun MkvToolNixApp(
                                 }
                             }
                         },
-                        infoDump = infoDump
+                        infoDump = infoDump,
+                        sources = sources,
+                        tracks = tracks,
+                        chapters = chapters,
+                        tags = tags,
+                        attachments = attachments,
+                        globalTitle = globalTitle
                     )
 
                     4 -> SettingsScreen(
