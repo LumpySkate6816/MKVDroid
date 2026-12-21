@@ -1,62 +1,147 @@
 # MKVDroid
 
-An open-source Material 3 Android Matroska utility built with Kotlin, Jetpack Compose, and FFmpegKit — inspired by the desktop MKVToolNix workflow.
+A fast, modern, on-device **Matroska (`.mkv`, `.mka`, `.webm`) muxer, header editor, and media inspector** for Android built with Jetpack Compose, Material 3, and FFmpegKit.
 
-**Repository:** https://github.com/LumpySkate6816/MKVDroid
+> **Current Version:** `v1.2.0`
+> **Package:** `com.example.mkvdroid`
+
+---
 
 ## Features
 
-- **Muxer (`MKV` / `MKA` / `WebM`)**
-  - Lossless stream copying (`-c copy`) into your device's `Downloads` folder
-  - Inspect multiple input files with color-coded source cards
-  - Bounded long-press drag-to-reorder for source files and individual tracks
-  - **Append / Join Parts Mode** to concatenate clips while keeping audio synced
-  - Edit track titles, ISO 639-2 language codes, audio/subtitle delay (ms), stretch factor, and video aspect ratio / rotation
-  - Full disposition flags: `Default`, `Forced`, `SDH`, `Visual Impaired`, `Commentary`, and `Original`
-  - Extract individual audio or subtitle streams
-  - Embed attachments (`.ttf`/`.otf` fonts, cover art)
-  - Lossless timestamp trimming and splitting by duration or timestamps
-- **Chapters & Global Tags**
-  - Import and export chapters in **Matroska XML**, **OGM**, and **FFMETADATA1** formats
-  - Add custom chapters, edit timestamps, or auto-generate equal chapters
-  - Edit global Matroska metadata tags and container title
-- **Jobs & History**
-  - Queue and run **Batch Episode** jobs with custom language/subtitle rules
-  - Live progress bar, percentage, elapsed time, and ETA
-  - Saved history of completed and failed jobs
-  - Optional Android progress and completion notifications (tap to jump to **Jobs & History**)
-- **Tools**
-  - **Matroska Header Editor** for updating track headers, titles, languages, and flags
-  - **Media Info** inspector powered by FFprobe
-- **Customization**
-  - Theme modes: `System`, `Dark`, `Light`, and pure black **`AMOLED`**
-  - 5 accent color swatches: `Cyan`, `Emerald`, `Violet`, `Amber`, and `Coral`
-  - Configurable default output suffix and chapter preservation
+### Muxer Workspace
+- **Multi-Source Inspection:** Load videos, external audio dubs, and subtitle files (`.mkv`, `.mp4`, `.ac3`, `.dts`, `.aac`, `.srt`, `.ass`, etc.) with automatic stream, bitrate, duration, file size, chapter, and tag probing.
+- **Join Parts (Append) Mode:** Concatenate multiple compatible parts into a single `.mkv` output saved straight to `Downloads`.
+- **Search & Filter Tracks:** Filter by track type (`All`, `Video`, `Audio`, `Subtitle`) and search instantly by title, codec, language, or source filename.
+- **Drag-to-Reorder & Swipe Gestures:** Long-press to reorder tracks/sources with tactile haptic ticks; swipe a track **right** to extract it or **left** to remove it.
+- **Track Editing:** Adjust title, ISO language code, delay (ms), stretch factor, aspect ratio, rotation, and flags (`Default`, `Forced`, `SDH`, `AD`, `Commentary`, `Original`).
+- **Attachments Manager:** Bundle fonts, cover art, and other attachments with automatic MIME detection and file sizes.
+- **Batch Rule Dialog & Reusable Templates:** Save custom presets (kept track types, preferred languages, default container, filename suffix) and apply them across loaded tracks with instant Undo support.
+- **Undo Snackbar:** Quickly restore accidentally removed tracks, sources, attachments, chapters, tags, or reverted templates.
+- **Output Size Estimate & Export Sheet:** Preview estimated output size, choose container (`MKV`, `MKA`, `WebM`), configure trimming/splitting, and choose whether to keep chapters, attachments, or tags.
 
-## Installation
+### Categorized Container & Stream Inspector (`Tools > Media Info`)
+- **Structured & Raw Modes:** View media in clean categorized Material 3 cards by default, or switch to the classic monospace FFprobe **Raw** summary with a one-tap **Copy** button.
+- **Workspace KPI Bar:** Totals for files, streams (Video / Audio / Subs counts), total size, chapters, tags, and attachments.
+- **Filtering & Sorting:** Filter by `All`, `Video`, `Audio`, `Subs`, or `Meta`, and sort streams by `Stream #`, `Type`, `Language`, or `Bitrate`.
+- **Collapsible Per-Source Cards:** View a 2-column **Container** metadata grid (`Format`, `Duration`, `File Size`, `Overall Bitrate`, and `Segment Title`) followed by color-coded stream cards showing codec, language, bitrate, technical specs, and flags.
+- **Metadata & Extras:** Dedicated sorted lists for chapters (with timestamps), global tags, and attachments (with MIME types and sizes).
 
-Download the latest release from the [Releases](https://github.com/LumpySkate6816/MKVDroid/releases) page:
+### Matroska Header Editor (`Tools > Headers`)
+- Load any file directly or pull the first source from your Muxer workspace.
+- Edit Segment Title, output filename, track names, ISO languages, aspect ratio, rotation, and flags while keeping streams, chapters, and attachments intact.
 
-- **`app-arm64-v8a-release.apk`** — Modern 64-bit Android phones *(recommended)*
-- **`app-armeabi-v7a-release.apk`** — Older 32-bit Android devices
-- **`app-universal-release.apk`** — All-in-one fallback APK
+### Chapters & Global Tags
+- Add, edit, reorder, auto-generate, import, and export chapters (with XML export support).
+- Manage global container tags with full Undo support.
 
-**Requirements:** Android 7.0 (API 24) or higher. On Android 13+, allow the notification permission to see live progress bars and completion alerts.
+### Job Queue, History & Notifications
+- **Live Progress & Cancel:** Async cancelable FFmpegKit sessions display live progress bars with elapsed time and ETA.
+- **Quick Retry:** Retry cancelled or failed jobs in a single tap.
+- **Persistent Job History:** Keeps completed, cancelled, and failed jobs locally across app restarts.
+- **Share Completed Outputs:** Share saved files directly from the completion snackbar or from Job History.
+- **Android Progress & Completion Alerts:** Dedicated notification channels for active mux progress and completion/cancellation alerts (tap notification to jump straight to Jobs/History).
 
-## Building from Source
+### Quick Inspect via Android Share Menu
+- Share one or multiple video/audio/MKV files from another app directly into MKVDroid to inspect them immediately in the Muxer workspace.
 
-1. Clone this repository and open it in **Android Studio**.
-2. Core Kotlin source files live in `app/src/main/java/com/example/mkvdroid/`:
-   - `MainActivity.kt`
-   - `WorkspaceScreens.kt`
-   - `MkvEngine.kt`
-3. Make sure `app/src/main/AndroidManifest.xml` includes:
-   ```xml
-   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+### Personalization & Motion
+- **Themes:** System, Dark, Light, and **AMOLED** true black.
+- **Accent Palettes:** Cyan, Emerald, Violet, Amber, and Coral.
+- **Smooth Material 3 Motion & Haptics:** Subtle tab/section transitions, animated progress bars, collapsible cards, and crisp haptic feedback.
 
-## Legal, Licenses & Third-Party Credits
+---
 
-- **Application Source Code:** Licensed under the **MIT License**. You are free to use, modify, and distribute this code with attribution.
-- **FFmpegKit (`ffmpeg-kit-16kb`):** Media inspection and processing are powered by FFmpeg / FFmpegKit under the **GNU Lesser General Public License (LGPL v3.0)**.
-- **Inspired by MKVToolNix:** The UI layout and workflow concepts are inspired by [MKVToolNix](https://mkvtoolnix.download/) by Moritz Bunkus. No GPL source code from MKVToolNix is included in this repository.
-- **Trademark Notice:** "MKVToolNix" is the name of Moritz Bunkus's desktop software suite. "Android" is a trademark of Google LLC.
+## Requirements & Tech Stack
+
+- **Android:** `minSdk = 24` (Android 7.0+) / `compileSdk = 37`
+- **Language / UI:** Kotlin, Jetpack Compose, Material 3 (self-contained vector icons—no `material-icons-extended` dependency required)
+- **Java Target:** Java 11
+- **Media Engine:** [`com.moizhassan.ffmpeg:ffmpeg-kit-16kb:6.1.1`](https://github.com/moizhassan/ffmpeg-kit-16kb) (16KB page-size compatible)
+- **Storage:** Scoped Storage / `MediaStore` (`Downloads` folder) + `SharedPreferences` JSON persistence for history, preferences, and templates.
+
+---
+
+## Project Setup
+
+### 1. Source Files
+Place the three self-contained Kotlin files in your Android app module:
+
+| File | Target Path |
+| --- | --- |
+| `MkvEngine.kt` | `app/src/main/java/com/example/mkvdroid/MkvEngine.kt` |
+| `WorkspaceScreens.kt` | `app/src/main/java/com/example/mkvdroid/WorkspaceScreens.kt` |
+| `MainActivity.kt` | `app/src/main/java/com/example/mkvdroid/MainActivity.kt` |
+
+### 2. Gradle Dependency (`app/build.gradle.kts`)
+```kotlin
+dependencies {
+    implementation("com.moizhassan.ffmpeg:ffmpeg-kit-16kb:6.1.1")
+}
+```
+
+> **Release Builds:** Keep `optimization { enable = false }` (or equivalent ProGuard keep rules for FFmpegKit) so FFmpegKit native reflection continues working in release APKs.
+
+### 3. Optional: Smaller APKs with ABI Splits
+Because FFmpegKit bundles native binaries per CPU architecture, enabling ABI splits drastically reduces download size per device:
+
+```kotlin
+android {
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+            isUniversalApk = false
+        }
+    }
+}
+```
+
+### 4. `AndroidManifest.xml` Configuration
+Add notification permission above `<application>` (required on Android 13+):
+
+```xml
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+```
+
+To let other apps share files straight into MKVDroid, add this `<intent-filter>` inside `<activity android:name=".MainActivity">`:
+
+```xml
+<intent-filter>
+    <action android:name="android.intent.action.SEND" />
+    <action android:name="android.intent.action.SEND_MULTIPLE" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <data android:mimeType="video/*" />
+    <data android:mimeType="audio/*" />
+    <data android:mimeType="application/x-matroska" />
+</intent-filter>
+```
+
+---
+
+## Usage Quick Start
+
+1. **Add Media:** Tap **Add** in **Muxer** (or share files directly from your file manager to MKVDroid).
+2. **Inspect Details:** Open **Tools > Media Info** to browse categorized container stats, sorted streams, bitrates, chapters, tags, and attachments—or toggle **Raw** to copy the FFprobe summary.
+3. **Organize Streams:** Search, filter, swipe right to extract, swipe left to remove, long-press to reorder, or apply a saved **Template**.
+4. **Export & Share:** Tap the **Play / Export** button to review the estimated output size, pick your container (`MKV`, `MKA`, or `WebM`), and run the job. Track progress, cancel if needed, and share the finished file when done.
+
+---
+
+## Changelog Highlights
+
+- **v1.2.0**
+  - Categorized, filterable, sortable **Container & Stream Inspector** with Raw copy mode
+  - Reusable **Track Rule Templates** with Undo support
+  - **Android Share menu** quick-inspect (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`)
+  - Async **cancelable** FFmpegKit jobs, **Retry**, live **output size estimate**, and direct **Share** button
+  - **Undo** snackbars, track **search & type filters**, **swipe** extract/remove gestures, **haptics**, and smooth **Material 3 motion**
+- **v1.1.0**
+  - Job queue notifications with ETA progress bar, completion alerts, and history persistence
+
+---
+
+## Repository
+
+https://github.com/LumpySkate6816/MKVDroid
