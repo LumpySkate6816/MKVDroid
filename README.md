@@ -69,9 +69,9 @@ Place the three self-contained Kotlin files in your Android app module:
 
 | File | Target Path |
 | --- | --- |
-| `MkvEngine.kt` | `app/src/main/java/com/example/mkvdroid/MkvEngine.kt` |
-| `WorkspaceScreens.kt` | `app/src/main/java/com/example/mkvdroid/WorkspaceScreens.kt` |
-| `MainActivity.kt` | `app/src/main/java/com/example/mkvdroid/MainActivity.kt` |
+| `MkvEngine.kt` | `mkvdroid` |
+| `WorkspaceScreens.kt` | `mkvdroid` |
+| `MainActivity.kt` | `mkvdroid` |
 
 ### 2. Gradle Dependency (`app/build.gradle.kts`)
 ```kotlin

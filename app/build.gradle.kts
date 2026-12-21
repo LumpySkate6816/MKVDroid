@@ -4,17 +4,17 @@ plugins {
 }
 
 android {
-    namespace = "com.example.mkvdroid"
+    namespace = "com.lumpyskate.mkvdroid"
     compileSdk {
         version = release(37)
     }
 
     defaultConfig {
-        applicationId = "com.example.mkvdroid"
+        applicationId = "com.lumpyskate.mkvdroid"
         minSdk = 24
         targetSdk = 37
         versionCode = 1
-        versionName = "1.0"
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
