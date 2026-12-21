@@ -3,14 +3,26 @@ package com.example.mkvdroid
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -31,10 +43,12 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,6 +57,7 @@ import androidx.compose.ui.zIndex
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 object MkvIcons {
     val Add: ImageVector by lazy {
@@ -232,6 +247,81 @@ object MkvIcons {
             }
         }.build()
     }
+
+    val Search: ImageVector by lazy {
+        ImageVector.Builder("Search", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(11f, 4f)
+                arcTo(7f, 7f, 0f, false, true, 11f, 18f)
+                arcTo(7f, 7f, 0f, false, true, 11f, 4f)
+                moveTo(16.2f, 16.2f)
+                lineTo(20.5f, 20.5f)
+            }
+        }.build()
+    }
+
+    val Share: ImageVector by lazy {
+        ImageVector.Builder("Share", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(12f, 14f); lineTo(12f, 4f)
+                moveTo(8f, 8f); lineTo(12f, 4f); lineTo(16f, 8f)
+                moveTo(5f, 13f); lineTo(5f, 19f); lineTo(19f, 19f); lineTo(19f, 13f)
+            }
+        }.build()
+    }
+
+    val Download: ImageVector by lazy {
+        ImageVector.Builder("Download", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(12f, 4f); lineTo(12f, 15f)
+                moveTo(7.5f, 10.5f); lineTo(12f, 15f); lineTo(16.5f, 10.5f)
+                moveTo(5f, 19f); lineTo(19f, 19f)
+            }
+        }.build()
+    }
+
+    val Bookmark: ImageVector by lazy {
+        ImageVector.Builder("Bookmark", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(6f, 4f); lineTo(18f, 4f); lineTo(18f, 20f); lineTo(12f, 15.5f); lineTo(6f, 20f); close()
+            }
+        }.build()
+    }
+
+    val Refresh: ImageVector by lazy {
+        ImageVector.Builder("Refresh", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(19f, 12f)
+                arcTo(7f, 7f, 0f, true, true, 16.5f, 6.6f)
+                moveTo(19f, 4f); lineTo(19f, 8.5f); lineTo(14.5f, 8.5f)
+            }
+        }.build()
+    }
 }
 
 val SourcePalette = listOf(
@@ -408,6 +498,7 @@ fun MkvSegmentedControl(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptics = LocalHapticFeedback.current
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -422,13 +513,28 @@ fun MkvSegmentedControl(
         ) {
             options.forEachIndexed { idx, label ->
                 val selected = idx == selectedIndex
+                val pillColor by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                    animationSpec = tween(180),
+                    label = "segColor"
+                )
+                val labelColor by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(180),
+                    label = "segLabelColor"
+                )
                 Surface(
                     shape = CircleShape,
-                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                    color = pillColor,
                     modifier = Modifier
                         .weight(1f)
                         .clip(CircleShape)
-                        .clickable { onSelect(idx) }
+                        .clickable {
+                            if (!selected) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(idx)
+                            }
+                        }
                 ) {
                     Box(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
@@ -438,7 +544,7 @@ fun MkvSegmentedControl(
                             text = label,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = labelColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -456,11 +562,13 @@ fun MuxerScreen(
     sources: List<SourceFile>,
     tracks: List<MediaTrack>,
     attachments: List<AttachmentItem>,
+    templatesCount: Int,
     isAppendMode: Boolean,
     isProcessing: Boolean,
     onToggleAppendMode: (Boolean) -> Unit,
     onAddFiles: () -> Unit,
     onAddAttachments: () -> Unit,
+    onOpenTemplates: () -> Unit,
     onRemoveSource: (SourceFile) -> Unit,
     onMoveSource: (Int, Int) -> Unit,
     onSelectAllTracks: (Boolean) -> Unit,
@@ -468,13 +576,14 @@ fun MuxerScreen(
     onEditTrack: (MediaTrack) -> Unit,
     onMoveTrack: (Int, Int) -> Unit,
     onExtractTrack: (MediaTrack) -> Unit,
+    onRemoveTrack: (MediaTrack) -> Unit,
     onRemoveAttachment: (AttachmentItem) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        // Clean full-width segmented switchers (zero horizontal scrolling)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMedium))
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -489,7 +598,11 @@ fun MuxerScreen(
                 }
             )
 
-            if (section == MuxerSection.STREAMS) {
+            AnimatedVisibility(
+                visible = section == MuxerSection.STREAMS,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(140))
+            ) {
                 MkvSegmentedControl(
                     options = listOf("Multiplex Mode", "Join Parts Mode"),
                     selectedIndex = if (isAppendMode) 1 else 0,
@@ -498,47 +611,66 @@ fun MuxerScreen(
             }
         }
 
-        when (section) {
-            MuxerSection.STREAMS -> StreamsSubScreen(
-                sources = sources,
-                tracks = tracks,
-                isAppendMode = isAppendMode,
-                isProcessing = isProcessing,
-                onAddFiles = onAddFiles,
-                onRemoveSource = onRemoveSource,
-                onMoveSource = onMoveSource,
-                onSelectAllTracks = onSelectAllTracks,
-                onToggleTrack = onToggleTrack,
-                onEditTrack = onEditTrack,
-                onMoveTrack = onMoveTrack,
-                onExtractTrack = onExtractTrack
-            )
-            MuxerSection.ATTACHMENTS -> AttachmentsSubScreen(
-                attachments = attachments,
-                onAddAttachments = onAddAttachments,
-                onRemoveAttachment = onRemoveAttachment
-            )
+        AnimatedContent(
+            targetState = section,
+            transitionSpec = {
+                val forward = targetState.ordinal >= initialState.ordinal
+                (slideInHorizontally(tween(200)) { if (forward) it / 6 else -it / 6 } + fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(160)) { if (forward) -it / 6 else it / 6 } + fadeOut(tween(140)))
+            },
+            label = "muxerSection"
+        ) { activeSection ->
+            when (activeSection) {
+                MuxerSection.STREAMS -> StreamsSubScreen(
+                    sources = sources,
+                    tracks = tracks,
+                    templatesCount = templatesCount,
+                    isAppendMode = isAppendMode,
+                    isProcessing = isProcessing,
+                    onAddFiles = onAddFiles,
+                    onOpenTemplates = onOpenTemplates,
+                    onRemoveSource = onRemoveSource,
+                    onMoveSource = onMoveSource,
+                    onSelectAllTracks = onSelectAllTracks,
+                    onToggleTrack = onToggleTrack,
+                    onEditTrack = onEditTrack,
+                    onMoveTrack = onMoveTrack,
+                    onExtractTrack = onExtractTrack,
+                    onRemoveTrack = onRemoveTrack
+                )
+                MuxerSection.ATTACHMENTS -> AttachmentsSubScreen(
+                    attachments = attachments,
+                    onAddAttachments = onAddAttachments,
+                    onRemoveAttachment = onRemoveAttachment
+                )
+            }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StreamsSubScreen(
     sources: List<SourceFile>,
     tracks: List<MediaTrack>,
+    templatesCount: Int,
     isAppendMode: Boolean,
     isProcessing: Boolean,
     onAddFiles: () -> Unit,
+    onOpenTemplates: () -> Unit,
     onRemoveSource: (SourceFile) -> Unit,
     onMoveSource: (Int, Int) -> Unit,
     onSelectAllTracks: (Boolean) -> Unit,
     onToggleTrack: (MediaTrack, Boolean) -> Unit,
     onEditTrack: (MediaTrack) -> Unit,
     onMoveTrack: (Int, Int) -> Unit,
-    onExtractTrack: (MediaTrack) -> Unit
+    onExtractTrack: (MediaTrack) -> Unit,
+    onRemoveTrack: (MediaTrack) -> Unit
 ) {
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     val spacingPx = with(density) { 8.dp.toPx() }
+    val swipeThresholdPx = with(density) { 84.dp.toPx() }
 
     var draggedSourceId by remember { mutableStateOf<String?>(null) }
     var sourceDragDeltaY by remember { mutableFloatStateOf(0f) }
@@ -546,8 +678,26 @@ private fun StreamsSubScreen(
     var draggedTrackId by remember { mutableStateOf<String?>(null) }
     var trackDragDeltaY by remember { mutableFloatStateOf(0f) }
 
+    var trackSearchQuery by remember { mutableStateOf("") }
+    var trackTypeFilter by remember { mutableStateOf("all") }
+
     val currentSources by rememberUpdatedState(sources)
     val currentTracks by rememberUpdatedState(tracks)
+
+    val isFiltered = trackSearchQuery.isNotBlank() || trackTypeFilter != "all"
+    val filteredTracks = remember(tracks, trackSearchQuery, trackTypeFilter) {
+        val q = trackSearchQuery.trim().lowercase()
+        tracks.filter { track ->
+            val typeOk = trackTypeFilter == "all" || track.type.equals(trackTypeFilter, ignoreCase = true)
+            val queryOk = q.isEmpty() ||
+                track.title.lowercase().contains(q) ||
+                track.language.lowercase().contains(q) ||
+                track.codec.lowercase().contains(q) ||
+                track.sourceName.lowercase().contains(q) ||
+                track.type.lowercase().contains(q)
+            typeOk && queryOk
+        }
+    }
 
     if (sources.isEmpty()) {
         Box(
@@ -629,6 +779,7 @@ private fun StreamsSubScreen(
                     .pointerInput(src.id) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 draggedSourceId = src.id
                                 sourceDragDeltaY = 0f
                             },
@@ -650,12 +801,14 @@ private fun StreamsSubScreen(
                                 sourceDragDeltaY = (sourceDragDeltaY + dragAmount.y).coerceIn(minAllowed, maxAllowed)
 
                                 if (sourceDragDeltaY >= pitchPx * 0.65f && curIdx < currentSources.lastIndex) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onMoveSource(curIdx, curIdx + 1)
                                     sourceDragDeltaY -= pitchPx
                                     if (curIdx + 1 == currentSources.lastIndex) {
                                         sourceDragDeltaY = sourceDragDeltaY.coerceAtMost(0f)
                                     }
                                 } else if (sourceDragDeltaY <= -pitchPx * 0.65f && curIdx > 0) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onMoveSource(curIdx, curIdx - 1)
                                     sourceDragDeltaY += pitchPx
                                     if (curIdx - 1 == 0) {
@@ -685,14 +838,26 @@ private fun StreamsSubScreen(
                             .background(badgeColor)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "#${index + 1}  ${src.name}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "#${index + 1}  ${src.name}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val meta = listOfNotNull(
+                            if (src.sizeBytes > 0L) MkvEngine.formatBytes(src.sizeBytes) else null,
+                            if (src.durationSec > 0.0) MkvEngine.formatDurationShort((src.durationSec * 1000.0).toLong()) else null
+                        ).joinToString(" · ")
+                        if (meta.isNotBlank()) {
+                            Text(
+                                text = meta,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = { onRemoveSource(src) },
                         modifier = Modifier.size(28.dp)
@@ -711,164 +876,345 @@ private fun StreamsSubScreen(
         if (!isAppendMode) {
             item {
                 Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Tracks (${tracks.count { it.selected }}/${tracks.size}) • Tap to edit",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Tracks (${tracks.count { it.selected }}/${tracks.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenTemplates()
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Icon(MkvIcons.Bookmark, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Templates ($templatesCount)", style = MaterialTheme.typography.labelSmall)
+                            }
+                            if (tracks.isNotEmpty()) {
+                                TextButton(
+                                    onClick = { onSelectAllTracks(true) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.height(30.dp)
+                                ) { Text("All", style = MaterialTheme.typography.labelSmall) }
+                                TextButton(
+                                    onClick = { onSelectAllTracks(false) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.height(30.dp)
+                                ) { Text("None", style = MaterialTheme.typography.labelSmall) }
+                            }
+                        }
+                    }
+
                     if (tracks.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TextButton(
-                                onClick = { onSelectAllTracks(true) },
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                modifier = Modifier.height(30.dp)
-                            ) { Text("All", style = MaterialTheme.typography.labelSmall) }
-                            TextButton(
-                                onClick = { onSelectAllTracks(false) },
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                modifier = Modifier.height(30.dp)
-                            ) { Text("None", style = MaterialTheme.typography.labelSmall) }
+                        OutlinedTextField(
+                            value = trackSearchQuery,
+                            onValueChange = { trackSearchQuery = it },
+                            placeholder = { Text("Search language, codec, title...", style = MaterialTheme.typography.bodySmall) },
+                            leadingIcon = { Icon(MkvIcons.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            trailingIcon = {
+                                if (trackSearchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { trackSearchQuery = "" }, modifier = Modifier.size(32.dp)) {
+                                        Icon(MkvIcons.Close, contentDescription = "Clear search", modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("all" to "All", "video" to "Video", "audio" to "Audio", "subtitle" to "Subtitle").forEach { (key, label) ->
+                                FilterChip(
+                                    selected = trackTypeFilter == key,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        trackTypeFilter = key
+                                    },
+                                    shape = CircleShape,
+                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (isFiltered) {
+                                "Showing ${filteredTracks.size} of ${tracks.size} · Swipe right to extract, left to remove"
+                            } else {
+                                "Tap to edit · Hold to reorder · Swipe right to extract, left to remove"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (filteredTracks.isEmpty() && tracks.isNotEmpty()) {
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("No tracks match your filter", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                            TextButton(onClick = {
+                                trackSearchQuery = ""
+                                trackTypeFilter = "all"
+                            }) {
+                                Text("Clear Search & Filters")
+                            }
                         }
                     }
                 }
             }
 
-            itemsIndexed(tracks, key = { _, item -> "trk_${item.id}" }) { _, track ->
+            itemsIndexed(filteredTracks, key = { _, item -> "trk_${item.id}" }) { _, track ->
                 val srcColor = colorForSource(track.sourceColorIndex)
-                val titleSuffix = if (track.title.isNotBlank()) " • ${track.title}" else ""
+                val titleSuffix = if (track.title.isNotBlank()) " · ${track.title}" else ""
                 val extraSuffix = if (track.details.isNotBlank()) " (${track.details})" else ""
-                val headerLabel = "${track.type.uppercase()} • ${track.codec}$extraSuffix [${track.language}]$titleSuffix"
+                val headerLabel = "${track.type.uppercase()} · ${track.codec}$extraSuffix [${track.language}]$titleSuffix"
                 val isTrackDragged = draggedTrackId == track.id
                 var trackHeightPx by remember { mutableFloatStateOf(with(density) { 68.dp.toPx() }) }
 
-                Card(
-                    border = BorderStroke(
-                        if (isTrackDragged) 2.5.dp else 1.5.dp,
-                        srcColor.copy(alpha = if (isTrackDragged) 1f else 0.75f)
-                    ),
+                var rawSwipeX by remember(track.id) { mutableFloatStateOf(0f) }
+                var snappedThreshold by remember(track.id) { mutableStateOf(false) }
+                val swipeOffsetX by animateFloatAsState(
+                    targetValue = rawSwipeX,
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "swipeX"
+                )
+                val canExtract = track.type in listOf("audio", "subtitle")
+                val swipeBgAlpha = (abs(swipeOffsetX) / swipeThresholdPx).coerceIn(0f, 1f)
+                val isRightSwipe = swipeOffsetX > 0f
+                val trackElevation by animateDpAsState(
+                    targetValue = if (isTrackDragged) 8.dp else 0.dp,
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "trkElev"
+                )
+
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onSizeChanged { if (it.height > 0) trackHeightPx = it.height.toFloat() }
                         .zIndex(if (isTrackDragged) 10f else 0f)
                         .graphicsLayer {
                             translationY = if (isTrackDragged) trackDragDeltaY else 0f
                             scaleX = if (isTrackDragged) 1.02f else 1f
                             scaleY = if (isTrackDragged) 1.02f else 1f
                         }
-                        .pointerInput(track.id) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = {
-                                    draggedTrackId = track.id
-                                    trackDragDeltaY = 0f
-                                },
-                                onDragEnd = {
-                                    draggedTrackId = null
-                                    trackDragDeltaY = 0f
-                                },
-                                onDragCancel = {
-                                    draggedTrackId = null
-                                    trackDragDeltaY = 0f
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val cur = currentTracks.indexOfFirst { it.id == track.id }
-                                    if (cur < 0) return@detectDragGesturesAfterLongPress
-                                    val pitchPx = (trackHeightPx + spacingPx).coerceAtLeast(1f)
-                                    val minAllowed = if (cur == 0) 0f else -pitchPx * 1.15f
-                                    val maxAllowed = if (cur == currentTracks.lastIndex) 0f else pitchPx * 1.15f
-                                    trackDragDeltaY = (trackDragDeltaY + dragAmount.y).coerceIn(minAllowed, maxAllowed)
+                        .clip(MaterialTheme.shapes.medium)
+                ) {
+                    if (abs(swipeOffsetX) > 6f) {
+                        val actionColor = if (isRightSwipe && canExtract) {
+                            Color(0xFF14B8A6)
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        }
+                        Row(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(actionColor.copy(alpha = 0.2f + swipeBgAlpha * 0.5f))
+                                .padding(horizontal = 18.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = if (isRightSwipe) Arrangement.Start else Arrangement.End
+                        ) {
+                            if (isRightSwipe && canExtract) {
+                                Icon(MkvIcons.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Extract", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            } else if (!isRightSwipe) {
+                                Text("Remove", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(MkvIcons.Delete, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
 
-                                    if (trackDragDeltaY >= pitchPx * 0.65f && cur < currentTracks.lastIndex) {
-                                        onMoveTrack(cur, cur + 1)
-                                        trackDragDeltaY -= pitchPx
-                                        if (cur + 1 == currentTracks.lastIndex) {
-                                            trackDragDeltaY = trackDragDeltaY.coerceAtMost(0f)
+                    Card(
+                        border = BorderStroke(
+                            if (isTrackDragged) 2.5.dp else 1.5.dp,
+                            srcColor.copy(alpha = if (isTrackDragged) 1f else 0.75f)
+                        ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = trackElevation),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer { translationX = swipeOffsetX }
+                            .onSizeChanged { if (it.height > 0) trackHeightPx = it.height.toFloat() }
+                            .pointerInput(track.id, canExtract, isProcessing) {
+                                detectHorizontalDragGestures(
+                                    onDragEnd = {
+                                        val finalOffset = rawSwipeX
+                                        rawSwipeX = 0f
+                                        snappedThreshold = false
+                                        if (finalOffset >= swipeThresholdPx && canExtract && !isProcessing) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onExtractTrack(track)
+                                        } else if (finalOffset <= -swipeThresholdPx && !isProcessing) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onRemoveTrack(track)
                                         }
-                                    } else if (trackDragDeltaY <= -pitchPx * 0.65f && cur > 0) {
-                                        onMoveTrack(cur, cur - 1)
-                                        trackDragDeltaY += pitchPx
-                                        if (cur - 1 == 0) {
-                                            trackDragDeltaY = trackDragDeltaY.coerceAtLeast(0f)
+                                    },
+                                    onDragCancel = {
+                                        rawSwipeX = 0f
+                                        snappedThreshold = false
+                                    },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        if (draggedTrackId != null) return@detectHorizontalDragGestures
+                                        val maxRight = if (canExtract && !isProcessing) swipeThresholdPx * 1.35f else 0f
+                                        val maxLeft = if (!isProcessing) -swipeThresholdPx * 1.35f else 0f
+                                        val next = (rawSwipeX + dragAmount).coerceIn(maxLeft, maxRight)
+                                        if (next != rawSwipeX) {
+                                            change.consume()
+                                            rawSwipeX = next
+                                            val crossed = abs(next) >= swipeThresholdPx
+                                            if (crossed && !snappedThreshold) {
+                                                snappedThreshold = true
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            } else if (!crossed && snappedThreshold) {
+                                                snappedThreshold = false
+                                            }
                                         }
                                     }
+                                )
+                            }
+                            .pointerInput(track.id, isFiltered) {
+                                if (isFiltered) return@pointerInput
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        draggedTrackId = track.id
+                                        trackDragDeltaY = 0f
+                                    },
+                                    onDragEnd = {
+                                        draggedTrackId = null
+                                        trackDragDeltaY = 0f
+                                    },
+                                    onDragCancel = {
+                                        draggedTrackId = null
+                                        trackDragDeltaY = 0f
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        val cur = currentTracks.indexOfFirst { it.id == track.id }
+                                        if (cur < 0) return@detectDragGesturesAfterLongPress
+                                        val pitchPx = (trackHeightPx + spacingPx).coerceAtLeast(1f)
+                                        val minAllowed = if (cur == 0) 0f else -pitchPx * 1.15f
+                                        val maxAllowed = if (cur == currentTracks.lastIndex) 0f else pitchPx * 1.15f
+                                        trackDragDeltaY = (trackDragDeltaY + dragAmount.y).coerceIn(minAllowed, maxAllowed)
+
+                                        if (trackDragDeltaY >= pitchPx * 0.65f && cur < currentTracks.lastIndex) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onMoveTrack(cur, cur + 1)
+                                            trackDragDeltaY -= pitchPx
+                                            if (cur + 1 == currentTracks.lastIndex) {
+                                                trackDragDeltaY = trackDragDeltaY.coerceAtMost(0f)
+                                            }
+                                        } else if (trackDragDeltaY <= -pitchPx * 0.65f && cur > 0) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onMoveTrack(cur, cur - 1)
+                                            trackDragDeltaY += pitchPx
+                                            if (cur - 1 == 0) {
+                                                trackDragDeltaY = trackDragDeltaY.coerceAtLeast(0f)
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                            .clickable { onEditTrack(track) }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .padding(horizontal = 8.dp, vertical = 8.dp)
+                                .fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "⋮⋮",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = srcColor.copy(alpha = if (isFiltered) 0.3f else 1f),
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                            Checkbox(
+                                checked = track.selected,
+                                onCheckedChange = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleTrack(track, it)
                                 }
                             )
-                        }
-                        .clickable { onEditTrack(track) }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .padding(horizontal = 8.dp, vertical = 8.dp)
-                            .fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "⋮⋮",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = srcColor,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-                        Checkbox(
-                            checked = track.selected,
-                            onCheckedChange = { onToggleTrack(track, it) }
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = headerLabel,
-                                fontWeight = FontWeight.SemiBold,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(srcColor)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "${track.sourceName} (#${track.streamIndex})",
-                                    color = srcColor,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 1,
+                                    text = headerLabel,
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(srcColor)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "${track.sourceName} (#${track.streamIndex})",
+                                        color = srcColor,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                val badges = buildList {
+                                    if (track.delayMs != 0L) add("Delay: ${track.delayMs}ms")
+                                    if (track.stretchFactor.isNotBlank()) add("Stretch: ${track.stretchFactor}x")
+                                    if (track.aspectRatio.isNotBlank()) add("AR: ${track.aspectRatio}")
+                                    if (track.rotation.isNotBlank()) add("Rot: ${track.rotation}°")
+                                    if (track.isDefault) add("Default")
+                                    if (track.isForced) add("Forced")
+                                    if (track.isHearingImpaired) add("SDH")
+                                    if (track.isVisualImpaired) add("AD")
+                                    if (track.isCommentary) add("Commentary")
+                                    if (track.isOriginal) add("Original")
+                                }
+                                if (badges.isNotEmpty()) {
+                                    Text(
+                                        text = badges.joinToString(" · "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
-                            val badges = buildList {
-                                if (track.delayMs != 0L) add("Delay: ${track.delayMs}ms")
-                                if (track.stretchFactor.isNotBlank()) add("Stretch: ${track.stretchFactor}x")
-                                if (track.aspectRatio.isNotBlank()) add("AR: ${track.aspectRatio}")
-                                if (track.rotation.isNotBlank()) add("Rot: ${track.rotation}°")
-                                if (track.isDefault) add("Default")
-                                if (track.isForced) add("Forced")
-                                if (track.isHearingImpaired) add("SDH")
-                                if (track.isVisualImpaired) add("AD")
-                                if (track.isCommentary) add("Commentary")
-                                if (track.isOriginal) add("Original")
-                            }
-                            if (badges.isNotEmpty()) {
-                                Text(
-                                    text = badges.joinToString(" • "),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                        if (track.type in listOf("audio", "subtitle")) {
-                            TextButton(
-                                onClick = { onExtractTrack(track) },
-                                enabled = !isProcessing,
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                modifier = Modifier.height(32.dp)
-                            ) {
-                                Text("Extract", style = MaterialTheme.typography.labelSmall)
+                            if (canExtract) {
+                                IconButton(
+                                    onClick = { onExtractTrack(track) },
+                                    enabled = !isProcessing,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        MkvIcons.Download,
+                                        contentDescription = "Extract track",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -976,8 +1322,10 @@ fun JobsScreen(
     onQueueCurrentWorkspace: () -> Unit,
     onOpenBatchWizard: () -> Unit,
     onRunQueue: () -> Unit,
+    onCancelRunningJob: () -> Unit,
     onRetryJob: (MuxJob) -> Unit,
     onRemoveJob: (MuxJob) -> Unit,
+    onShareHistoryEntry: (JobHistoryEntry) -> Unit,
     onRemoveHistoryEntry: (JobHistoryEntry) -> Unit,
     onClearHistory: () -> Unit
 ) {
@@ -999,22 +1347,34 @@ fun JobsScreen(
             )
         }
 
-        when (section) {
-            JobsSection.CURRENT -> CurrentJobsSubScreen(
-                jobs = jobs,
-                canQueueCurrent = canQueueCurrent,
-                isProcessing = isProcessing,
-                onQueueCurrent = onQueueCurrentWorkspace,
-                onOpenBatchWizard = onOpenBatchWizard,
-                onRunQueue = onRunQueue,
-                onRetryJob = onRetryJob,
-                onRemoveJob = onRemoveJob
-            )
-            JobsSection.HISTORY -> HistorySubScreen(
-                history = history,
-                onRemoveEntry = onRemoveHistoryEntry,
-                onClearHistory = onClearHistory
-            )
+        AnimatedContent(
+            targetState = section,
+            transitionSpec = {
+                val forward = targetState.ordinal >= initialState.ordinal
+                (slideInHorizontally(tween(200)) { if (forward) it / 6 else -it / 6 } + fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(160)) { if (forward) -it / 6 else it / 6 } + fadeOut(tween(140)))
+            },
+            label = "jobsSection"
+        ) { activeSection ->
+            when (activeSection) {
+                JobsSection.CURRENT -> CurrentJobsSubScreen(
+                    jobs = jobs,
+                    canQueueCurrent = canQueueCurrent,
+                    isProcessing = isProcessing,
+                    onQueueCurrent = onQueueCurrentWorkspace,
+                    onOpenBatchWizard = onOpenBatchWizard,
+                    onRunQueue = onRunQueue,
+                    onCancelRunningJob = onCancelRunningJob,
+                    onRetryJob = onRetryJob,
+                    onRemoveJob = onRemoveJob
+                )
+                JobsSection.HISTORY -> HistorySubScreen(
+                    history = history,
+                    onShareEntry = onShareHistoryEntry,
+                    onRemoveEntry = onRemoveHistoryEntry,
+                    onClearHistory = onClearHistory
+                )
+            }
         }
     }
 }
@@ -1027,10 +1387,13 @@ private fun CurrentJobsSubScreen(
     onQueueCurrent: () -> Unit,
     onOpenBatchWizard: () -> Unit,
     onRunQueue: () -> Unit,
+    onCancelRunningJob: () -> Unit,
     onRetryJob: (MuxJob) -> Unit,
     onRemoveJob: (MuxJob) -> Unit
 ) {
-    val pendingCount = jobs.count { it.status == JobStatus.PENDING || it.status == JobStatus.FAILED }
+    val pendingCount = jobs.count {
+        it.status == JobStatus.PENDING || it.status == JobStatus.FAILED || it.status == JobStatus.CANCELLED
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1048,7 +1411,7 @@ private fun CurrentJobsSubScreen(
                         Text("Current Jobs & Queue", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     }
                     Text(
-                        "Monitor active exports with live progress and ETA, queue workspace tasks, or batch-process multiple episodes.",
+                        "Monitor active exports with live progress, ETA, and cancel/retry controls, or batch-process multiple episodes.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1090,7 +1453,7 @@ private fun CurrentJobsSubScreen(
                     ) {
                         Text("No Active or Queued Jobs", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "Start an export in Muxer, tap 'Queue Current' to stage tracks, or open History to review completed jobs.",
+                            "Start an export in Muxer, tap 'Queue Current' to stage tracks, or open History to share completed jobs.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1100,15 +1463,24 @@ private fun CurrentJobsSubScreen(
         } else {
             itemsIndexed(jobs, key = { _, j -> j.id }) { idx, job ->
                 val isRunning = job.status == JobStatus.RUNNING
+                val canRetry = (job.status == JobStatus.FAILED || job.status == JobStatus.CANCELLED) && !isProcessing
                 val statusColor = when (job.status) {
                     JobStatus.PENDING -> MaterialTheme.colorScheme.onSurfaceVariant
                     JobStatus.RUNNING -> MaterialTheme.colorScheme.primary
                     JobStatus.DONE -> Color(0xFF34D399)
+                    JobStatus.CANCELLED -> Color(0xFFF59E0B)
                     JobStatus.FAILED -> MaterialTheme.colorScheme.error
                 }
+                val animatedProgress by animateFloatAsState(
+                    targetValue = job.progress.coerceIn(0f, 1f),
+                    animationSpec = tween(260),
+                    label = "jobProgress"
+                )
                 Card(
                     border = if (isRunning) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMedium))
                 ) {
                     Column(
                         modifier = Modifier
@@ -1123,7 +1495,7 @@ private fun CurrentJobsSubScreen(
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        "#${idx + 1} • ${job.title}",
+                                        "#${idx + 1} · ${job.title}",
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -1139,25 +1511,38 @@ private fun CurrentJobsSubScreen(
                                     }
                                 }
                                 Text(
-                                    "${job.outputFileName} • ${job.outputContainer.label} • ${if (job.isAppendMode) "${job.sources.size} parts" else "${job.activeTracks.size} tracks"}",
+                                    "${job.outputFileName} · ${job.outputContainer.label} · ${if (job.isAppendMode) "${job.sources.size} parts" else "${job.activeTracks.size} tracks"}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            if (job.status == JobStatus.FAILED && !isProcessing) {
+                            if (canRetry) {
                                 TextButton(onClick = { onRetryJob(job) }) {
+                                    Icon(MkvIcons.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     Text("Retry")
                                 }
                             }
-                            IconButton(onClick = { onRemoveJob(job) }, enabled = !isRunning) {
-                                Icon(MkvIcons.Delete, contentDescription = "Remove job", tint = MaterialTheme.colorScheme.error)
+                            if (isRunning) {
+                                OutlinedButton(
+                                    onClick = onCancelRunningJob,
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.height(32.dp)
+                                ) {
+                                    Text("Cancel", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                }
+                            } else {
+                                IconButton(onClick = { onRemoveJob(job) }) {
+                                    Icon(MkvIcons.Delete, contentDescription = "Remove job", tint = MaterialTheme.colorScheme.error)
+                                }
                             }
                         }
 
                         if (isRunning) {
                             if (job.progress > 0f) {
                                 LinearProgressIndicator(
-                                    progress = { job.progress.coerceIn(0f, 1f) },
+                                    progress = { animatedProgress },
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             } else {
@@ -1168,7 +1553,7 @@ private fun CurrentJobsSubScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = if (job.progress > 0f) "${(job.progress * 100f).toInt()}% • Elapsed ${MkvEngine.formatDurationShort(job.elapsedMs)}" else "Preparing...",
+                                    text = if (job.progress > 0f) "${(job.progress * 100f).toInt()}% · Elapsed ${MkvEngine.formatDurationShort(job.elapsedMs)}" else "Preparing...",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.primary
@@ -1182,11 +1567,11 @@ private fun CurrentJobsSubScreen(
                             }
                         }
 
-                        if (job.status == JobStatus.FAILED && job.resultMessage.isNotBlank()) {
+                        if ((job.status == JobStatus.FAILED || job.status == JobStatus.CANCELLED) && job.resultMessage.isNotBlank()) {
                             Text(
                                 job.resultMessage,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error
+                                color = if (job.status == JobStatus.CANCELLED) Color(0xFFF59E0B) else MaterialTheme.colorScheme.error
                             )
                         }
                     }
@@ -1199,6 +1584,7 @@ private fun CurrentJobsSubScreen(
 @Composable
 private fun HistorySubScreen(
     history: List<JobHistoryEntry>,
+    onShareEntry: (JobHistoryEntry) -> Unit,
     onRemoveEntry: (JobHistoryEntry) -> Unit,
     onClearHistory: () -> Unit
 ) {
@@ -1237,7 +1623,7 @@ private fun HistorySubScreen(
                     ) {
                         Text("No Job History Yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "Finished exports, joined parts, header edits, and batch runs will appear here with completion time and output details.",
+                            "Finished exports, joined parts, header edits, and batch runs will appear here with completion time and a quick Share button.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1246,7 +1632,16 @@ private fun HistorySubScreen(
             }
         } else {
             itemsIndexed(history, key = { _, e -> e.id }) { _, entry ->
-                val statusColor = if (entry.succeeded) Color(0xFF34D399) else MaterialTheme.colorScheme.error
+                val statusColor = when {
+                    entry.cancelled -> Color(0xFFF59E0B)
+                    entry.succeeded -> Color(0xFF34D399)
+                    else -> MaterialTheme.colorScheme.error
+                }
+                val statusLabel = when {
+                    entry.cancelled -> "Cancelled"
+                    entry.succeeded -> "Done"
+                    else -> "Failed"
+                }
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
@@ -1268,7 +1663,7 @@ private fun HistorySubScreen(
                                 )
                                 Surface(color = statusColor.copy(alpha = 0.16f), shape = CircleShape) {
                                     Text(
-                                        if (entry.succeeded) "Done" else "Failed",
+                                        statusLabel,
                                         color = statusColor,
                                         style = MaterialTheme.typography.labelSmall,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -1276,12 +1671,12 @@ private fun HistorySubScreen(
                                 }
                             }
                             Text(
-                                "${entry.outputFileName} • ${entry.containerLabel}${if (entry.tracksSummary.isNotBlank()) " • ${entry.tracksSummary}" else ""}",
+                                "${entry.outputFileName} · ${entry.containerLabel}${if (entry.tracksSummary.isNotBlank()) " · ${entry.tracksSummary}" else ""}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                "${dateFormat.format(Date(entry.timestampMs))} • Took ${MkvEngine.formatDurationShort(entry.elapsedMs)}",
+                                "${dateFormat.format(Date(entry.timestampMs))} · Took ${MkvEngine.formatDurationShort(entry.elapsedMs)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -1289,10 +1684,19 @@ private fun HistorySubScreen(
                                 Text(
                                     entry.resultMessage,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (entry.succeeded) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                                    color = when {
+                                        entry.cancelled -> Color(0xFFF59E0B)
+                                        entry.succeeded -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        else -> MaterialTheme.colorScheme.error
+                                    },
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                        }
+                        if (entry.succeeded && entry.outputUriString.isNotBlank()) {
+                            IconButton(onClick = { onShareEntry(entry) }) {
+                                Icon(MkvIcons.Share, contentDescription = "Share output file", tint = MaterialTheme.colorScheme.primary)
                             }
                         }
                         IconButton(onClick = { onRemoveEntry(entry) }) {
@@ -1950,7 +2354,7 @@ fun SettingsScreen(
                     Text("About MKVDroid", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
                         Text(
-                            "v1.1",
+                            "v1.2",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -2014,6 +2418,8 @@ fun ExportModalBottomSheet(
     keepTags: Boolean,
     onKeepTagsChange: (Boolean) -> Unit,
     isProcessing: Boolean,
+    estimatedBytes: Long = 0L,
+    isEstimateApproximate: Boolean = false,
     onDismiss: () -> Unit,
     onQueueJob: () -> Unit,
     onStartExport: () -> Unit
@@ -2044,17 +2450,30 @@ fun ExportModalBottomSheet(
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                val summary = if (isAppendMode) {
-                    "$sourcesCount source files queued for seamless join"
-                } else {
-                    "$selectedTracksCount tracks • $attachmentsCount attachments • $chaptersCount chapters • $tagsCount tags"
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val summary = if (isAppendMode) {
+                        "$sourcesCount source files queued for seamless join"
+                    } else {
+                        "$selectedTracksCount tracks · $attachmentsCount attachments · $chaptersCount chapters · $tagsCount tags"
+                    }
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    if (estimatedBytes > 0L && canExport) {
+                        val prefix = if (isEstimateApproximate) "~" else ""
+                        Text(
+                            text = "Estimated output size: $prefix${MkvEngine.formatBytes(estimatedBytes)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(12.dp)
-                )
             }
 
             if (!isAppendMode) {
@@ -2183,9 +2602,11 @@ fun ExportModalBottomSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BatchRuleDialog(
     initialRule: BatchRuleConfig,
+    templates: List<TrackRuleTemplate> = emptyList(),
     onDismiss: () -> Unit,
     onPickBatchFiles: (BatchRuleConfig) -> Unit
 ) {
@@ -2203,6 +2624,28 @@ fun BatchRuleDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (templates.isNotEmpty()) {
+                    Text("Load Template", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        templates.forEach { tpl ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    langCsv = tpl.preferredLanguagesCsv
+                                    stripSubs = !tpl.keepSubtitles
+                                    suffix = tpl.filenameSuffix.ifBlank { "_batch" }
+                                },
+                                shape = CircleShape,
+                                label = { Text(tpl.name, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = langCsv,
                     onValueChange = { langCsv = it },
@@ -2239,6 +2682,166 @@ fun BatchRuleDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TemplatesModalBottomSheet(
+    templates: List<TrackRuleTemplate>,
+    onApplyTemplate: (TrackRuleTemplate) -> Unit,
+    onSaveTemplate: (TrackRuleTemplate) -> Unit,
+    onDeleteTemplate: (TrackRuleTemplate) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showCreateForm by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var langs by remember { mutableStateOf("eng,und") }
+    var suffix by remember { mutableStateOf("_muxed") }
+    var keepVideo by remember { mutableStateOf(true) }
+    var keepAudio by remember { mutableStateOf(true) }
+    var keepSubs by remember { mutableStateOf(true) }
+    var autoDefault by remember { mutableStateOf(true) }
+    var autoForced by remember { mutableStateOf(false) }
+    var container by remember { mutableStateOf(OutputContainer.MKV) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Track Rule Templates", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                TextButton(onClick = { showCreateForm = !showCreateForm }) {
+                    Text(if (showCreateForm) "Close Form" else "+ New Rule")
+                }
+            }
+
+            AnimatedVisibility(visible = showCreateForm) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            label = { Text("Template Name") },
+                            placeholder = { Text("e.g. Anime Dual Audio") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = langs,
+                            onValueChange = { langs = it },
+                            label = { Text("Preferred ISO Languages (blank = all)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = suffix,
+                            onValueChange = { suffix = it },
+                            label = { Text("Filename Suffix") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        MkvSegmentedControl(
+                            options = OutputContainer.entries.map { it.label },
+                            selectedIndex = OutputContainer.entries.indexOf(container).coerceAtLeast(0),
+                            onSelect = { idx -> container = OutputContainer.entries[idx] }
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(selected = keepVideo, onClick = { keepVideo = !keepVideo }, shape = CircleShape, label = { Text("Video") })
+                            FilterChip(selected = keepAudio, onClick = { keepAudio = !keepAudio }, shape = CircleShape, label = { Text("Audio") })
+                            FilterChip(selected = keepSubs, onClick = { keepSubs = !keepSubs }, shape = CircleShape, label = { Text("Subs") })
+                            FilterChip(selected = autoDefault, onClick = { autoDefault = !autoDefault }, shape = CircleShape, label = { Text("Auto Default") })
+                            FilterChip(selected = autoForced, onClick = { autoForced = !autoForced }, shape = CircleShape, label = { Text("Forced Match") })
+                        }
+                        Button(
+                            onClick = {
+                                if (name.isNotBlank()) {
+                                    onSaveTemplate(
+                                        TrackRuleTemplate(
+                                            name = name.trim(),
+                                            keepVideo = keepVideo,
+                                            keepAudio = keepAudio,
+                                            keepSubtitles = keepSubs,
+                                            preferredLanguagesCsv = langs.trim(),
+                                            autoDefaultFirstAudio = autoDefault,
+                                            autoForcedMatch = autoForced,
+                                            defaultContainer = container,
+                                            filenameSuffix = suffix.trim().ifBlank { "_muxed" }
+                                        )
+                                    )
+                                    name = ""
+                                    showCreateForm = false
+                                }
+                            },
+                            enabled = name.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Save Template")
+                        }
+                    }
+                }
+            }
+
+            templates.forEach { tpl ->
+                val keptTypes = listOfNotNull(
+                    if (tpl.keepVideo) "Video" else null,
+                    if (tpl.keepAudio) "Audio" else null,
+                    if (tpl.keepSubtitles) "Subs" else null
+                ).joinToString(", ").ifBlank { "None" }
+                val langLabel = tpl.preferredLanguagesCsv.ifBlank { "All languages" }
+
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(tpl.name, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "$keptTypes · $langLabel · ${tpl.defaultContainer.label} (${tpl.filenameSuffix})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                onApplyTemplate(tpl)
+                                onDismiss()
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) {
+                            Text("Apply", style = MaterialTheme.typography.labelSmall)
+                        }
+                        IconButton(onClick = { onDeleteTemplate(tpl) }) {
+                            Icon(MkvIcons.Delete, contentDescription = "Delete template", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

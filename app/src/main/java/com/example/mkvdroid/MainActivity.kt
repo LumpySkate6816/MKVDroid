@@ -2,33 +2,56 @@ package com.example.mkvdroid
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private sealed interface UndoAction {
+    data class TrackRemoved(val track: MediaTrack, val index: Int) : UndoAction
+    data class SourceRemoved(val source: SourceFile, val sourceIndex: Int, val tracks: List<MediaTrack>) : UndoAction
+    data class AttachmentRemoved(val attachment: AttachmentItem, val index: Int) : UndoAction
+    data class ChapterRemoved(val chapter: ChapterItem, val index: Int) : UndoAction
+    data class TagRemoved(val tag: TagEntry, val index: Int) : UndoAction
+    data class TemplateApplied(
+        val prevTracks: List<MediaTrack>,
+        val prevContainer: OutputContainer,
+        val prevFileName: String
+    ) : UndoAction
+}
+
 class MainActivity : ComponentActivity() {
     private var notificationNavEvent by mutableStateOf<Pair<Long, JobsSection>?>(null)
+    private var incomingShareEvent by mutableStateOf<Pair<Long, List<Uri>>?>(null)
     private var resumeTick by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         MkvJobNotifications.ensureChannels(this)
-        handleNotificationIntent(intent)
+        handleIncomingIntent(intent)
         setContent {
             val context = LocalContext.current
             var prefs by remember { mutableStateOf(MkvPrefsStore.load(context)) }
@@ -40,6 +63,8 @@ class MainActivity : ComponentActivity() {
                         resumeTick = resumeTick,
                         notificationNavEvent = notificationNavEvent,
                         onNotificationNavHandled = { notificationNavEvent = null },
+                        incomingShareEvent = incomingShareEvent,
+                        onIncomingShareHandled = { incomingShareEvent = null },
                         onPrefsChange = { updated ->
                             prefs = updated
                             MkvPrefsStore.save(context, updated)
@@ -61,11 +86,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleNotificationIntent(intent)
+        handleIncomingIntent(intent)
     }
 
-    private fun handleNotificationIntent(incoming: Intent?) {
-        if (incoming?.getBooleanExtra(MkvJobNotifications.EXTRA_OPEN_JOBS, false) == true) {
+    private fun handleIncomingIntent(incoming: Intent?) {
+        if (incoming == null) return
+        if (incoming.getBooleanExtra(MkvJobNotifications.EXTRA_OPEN_JOBS, false)) {
             val sub = incoming.getStringExtra(MkvJobNotifications.EXTRA_JOBS_SUBTAB)
             val targetSection = if (sub == MkvJobNotifications.SUBTAB_CURRENT) {
                 JobsSection.CURRENT
@@ -74,7 +100,45 @@ class MainActivity : ComponentActivity() {
             }
             notificationNavEvent = System.currentTimeMillis() to targetSection
             incoming.removeExtra(MkvJobNotifications.EXTRA_OPEN_JOBS)
+            return
         }
+
+        val sharedUris = extractSharedUris(incoming)
+        if (sharedUris.isNotEmpty()) {
+            incomingShareEvent = System.currentTimeMillis() to sharedUris
+            incoming.action = Intent.ACTION_MAIN
+        }
+    }
+
+    private fun extractSharedUris(intent: Intent): List<Uri> {
+        val uris = mutableListOf<Uri>()
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val single = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                if (single != null) uris.add(single)
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                }
+                if (list != null) uris.addAll(list)
+            }
+        }
+        if (uris.isEmpty() && intent.clipData != null && (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE)) {
+            val clip = intent.clipData!!
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i).uri?.let { uris.add(it) }
+            }
+        }
+        return uris.distinct()
     }
 }
 
@@ -85,11 +149,16 @@ fun MkvToolNixApp(
     resumeTick: Int,
     notificationNavEvent: Pair<Long, JobsSection>?,
     onNotificationNavHandled: () -> Unit,
+    incomingShareEvent: Pair<Long, List<Uri>>?,
+    onIncomingShareHandled: () -> Unit,
     onPrefsChange: (MkvPreferences) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
     val latestPrefs by rememberUpdatedState(prefs)
+    val snackbarHostState = remember { SnackbarHostState() }
+    var snackbarJob by remember { mutableStateOf<Job?>(null) }
 
     var bottomTab by remember { mutableIntStateOf(0) }
     var muxerSection by remember { mutableStateOf(MuxerSection.STREAMS) }
@@ -145,6 +214,9 @@ fun MkvToolNixApp(
     var tags by remember { mutableStateOf<List<TagEntry>>(emptyList()) }
     var infoDump by remember { mutableStateOf("Load files in Muxer to inspect container & stream details.") }
 
+    var templates by remember { mutableStateOf<List<TrackRuleTemplate>>(MkvTemplateStore.load(context)) }
+    var showTemplatesSheet by remember { mutableStateOf(false) }
+
     var jobs by remember { mutableStateOf<List<MuxJob>>(emptyList()) }
     var history by remember { mutableStateOf<List<JobHistoryEntry>>(MkvHistoryStore.load(context)) }
     var showBatchWizard by remember { mutableStateOf(false) }
@@ -175,17 +247,154 @@ fun MkvToolNixApp(
     var isProcessing by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf("Tap + to add video, audio, or subtitle files.") }
 
+    fun restoreUndo(action: UndoAction) {
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        when (action) {
+            is UndoAction.TrackRemoved -> {
+                if (tracks.none { it.id == action.track.id }) {
+                    val mutable = tracks.toMutableList()
+                    mutable.add(action.index.coerceIn(0, mutable.size), action.track)
+                    tracks = mutable
+                    statusText = "Restored track ${action.track.codec} [${action.track.language}]"
+                }
+            }
+            is UndoAction.SourceRemoved -> {
+                if (sources.none { it.id == action.source.id }) {
+                    val mutable = sources.toMutableList()
+                    mutable.add(action.sourceIndex.coerceIn(0, mutable.size), action.source)
+                    sources = mutable
+                    tracks = tracks + action.tracks
+                    statusText = "Restored ${action.source.name}"
+                }
+            }
+            is UndoAction.AttachmentRemoved -> {
+                if (attachments.none { it.id == action.attachment.id }) {
+                    val mutable = attachments.toMutableList()
+                    mutable.add(action.index.coerceIn(0, mutable.size), action.attachment)
+                    attachments = mutable
+                    statusText = "Restored attachment ${action.attachment.name}"
+                }
+            }
+            is UndoAction.ChapterRemoved -> {
+                if (chapters.none { it.id == action.chapter.id }) {
+                    val mutable = chapters.toMutableList()
+                    mutable.add(action.index.coerceIn(0, mutable.size), action.chapter)
+                    chapters = mutable
+                    statusText = "Restored chapter ${action.chapter.title}"
+                }
+            }
+            is UndoAction.TagRemoved -> {
+                if (tags.none { it.id == action.tag.id }) {
+                    val mutable = tags.toMutableList()
+                    mutable.add(action.index.coerceIn(0, mutable.size), action.tag)
+                    tags = mutable
+                    statusText = "Restored tag ${action.tag.key}"
+                }
+            }
+            is UndoAction.TemplateApplied -> {
+                tracks = action.prevTracks
+                outputContainer = action.prevContainer
+                outputFileName = action.prevFileName
+                statusText = "Reverted template changes"
+            }
+        }
+    }
+
+    fun showUndoSnackbar(message: String, action: UndoAction) {
+        snackbarJob?.cancel()
+        snackbarJob = scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                restoreUndo(action)
+            }
+        }
+    }
+
+    fun showShareSnackbar(message: String, uriString: String, mimeType: String, fileName: String) {
+        snackbarJob?.cancel()
+        snackbarJob = scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = if (uriString.isNotBlank()) "Share" else null,
+                duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed && uriString.isNotBlank()) {
+                val ok = MkvEngine.shareOutputUri(context, uriString, mimeType, fileName)
+                if (!ok) statusText = "Could not open share menu for $fileName."
+            }
+        }
+    }
+
     fun appendHistory(entry: JobHistoryEntry) {
         val updated = listOf(entry) + history
         history = updated.take(60)
         MkvHistoryStore.save(context, history)
     }
 
+    fun inspectAndMergeUris(uris: List<Uri>, fromShareMenu: Boolean = false) {
+        if (uris.isEmpty()) return
+        statusText = if (fromShareMenu) {
+            "Opening ${uris.size} shared file(s)..."
+        } else {
+            "Inspecting ${uris.size} file(s)..."
+        }
+        scope.launch(Dispatchers.IO) {
+            val res = MkvEngine.inspectFiles(context, uris, sources.size)
+            withContext(Dispatchers.Main) {
+                val wasEmpty = sources.isEmpty()
+                sources = sources + res.sources
+                tracks = tracks + res.tracks
+                if (wasEmpty && res.chapters.isNotEmpty()) {
+                    chapters = res.chapters
+                }
+                if (wasEmpty && res.tags.isNotEmpty()) {
+                    tags = res.tags
+                }
+                if (wasEmpty && res.segmentTitle.isNotBlank()) {
+                    globalTitle = res.segmentTitle
+                }
+                infoDump = if (wasEmpty) {
+                    res.rawSummary
+                } else {
+                    listOf(infoDump, res.rawSummary).joinToString(System.lineSeparator() + System.lineSeparator())
+                }
+                if (wasEmpty && res.sources.isNotEmpty()) {
+                    val suffix = if (isAppendMode) "_joined" else prefs.defaultOutputSuffix.ifBlank { "_muxed" }
+                    val ext = if (isAppendMode) "mkv" else outputContainer.ext
+                    outputFileName = "${res.sources.first().name.substringBeforeLast('.')}$suffix.$ext"
+                }
+                if (fromShareMenu) {
+                    bottomTab = 0
+                    muxerSection = MuxerSection.STREAMS
+                }
+                statusText = if (res.sources.isEmpty()) {
+                    "No readable media streams found in selected file(s)."
+                } else {
+                    "Loaded ${res.tracks.size} track(s) from ${res.sources.size} file(s)${if (fromShareMenu) " via Share" else ""}."
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(incomingShareEvent) {
+        incomingShareEvent?.let { (_, sharedUris) ->
+            inspectAndMergeUris(sharedUris, fromShareMenu = true)
+            onIncomingShareHandled()
+        }
+    }
+
     suspend fun executeAndTrackJob(job: MuxJob) {
         val startMs = System.currentTimeMillis()
+        MkvEngine.resetCancelFlag()
         withContext(Dispatchers.Main) {
             jobs = jobs.map {
-                if (it.id == job.id) it.copy(status = JobStatus.RUNNING, progress = 0f, etaText = "Preparing...", elapsedMs = 0L)
+                if (it.id == job.id) it.copy(status = JobStatus.RUNNING, progress = 0f, etaText = "Preparing...", elapsedMs = 0L, resultMessage = "")
                 else it
             }
             statusText = "Processing ${job.title}..."
@@ -194,7 +403,7 @@ fun MkvToolNixApp(
             }
         }
 
-        val res = MkvEngine.runMuxJob(context, job) { progress, etaText, elapsedMs ->
+        val outcome = MkvEngine.runMuxJob(context, job) { progress, etaText, elapsedMs ->
             scope.launch(Dispatchers.Main) {
                 jobs = jobs.map {
                     if (it.id == job.id) it.copy(progress = progress, etaText = etaText, elapsedMs = elapsedMs)
@@ -207,16 +416,17 @@ fun MkvToolNixApp(
         }
 
         val totalElapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
-        val succeeded = res.isSuccess
-        val resultMsg = res.fold(onSuccess = { it }, onFailure = { it.message ?: "Processing failed" })
         val summary = if (job.isAppendMode) "${job.sources.size} parts" else "${job.activeTracks.size} tracks"
 
         withContext(Dispatchers.Main) {
-            if (succeeded) {
+            if (outcome.succeeded) {
                 jobs = jobs.filterNot { it.id == job.id }
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                showShareSnackbar(outcome.message, outcome.outputUriString, outcome.mimeType, job.outputFileName)
             } else {
+                val nextStatus = if (outcome.cancelled) JobStatus.CANCELLED else JobStatus.FAILED
                 jobs = jobs.map {
-                    if (it.id == job.id) it.copy(status = JobStatus.FAILED, progress = 0f, etaText = "", resultMessage = resultMsg)
+                    if (it.id == job.id) it.copy(status = nextStatus, progress = 0f, etaText = "", resultMessage = outcome.message)
                     else it
                 }
             }
@@ -226,19 +436,27 @@ fun MkvToolNixApp(
                     outputFileName = job.outputFileName,
                     containerLabel = job.outputContainer.label,
                     tracksSummary = summary,
-                    succeeded = succeeded,
-                    resultMessage = resultMsg,
+                    succeeded = outcome.succeeded,
+                    cancelled = outcome.cancelled,
+                    outputUriString = outcome.outputUriString,
+                    mimeType = outcome.mimeType,
+                    resultMessage = outcome.message,
                     elapsedMs = totalElapsed
                 )
             )
-            statusText = if (succeeded) resultMsg else "Error: $resultMsg"
+            statusText = when {
+                outcome.succeeded -> outcome.message
+                outcome.cancelled -> "Cancelled: ${job.title}"
+                else -> "Error: ${outcome.message}"
+            }
             if (latestPrefs.notificationsEnabled) {
                 MkvJobNotifications.showCompleted(
                     context = context,
                     jobId = job.id,
                     jobTitle = job.title,
-                    succeeded = succeeded,
-                    resultMessage = resultMsg,
+                    succeeded = outcome.succeeded,
+                    cancelled = outcome.cancelled,
+                    resultMessage = outcome.message,
                     elapsedMs = totalElapsed
                 )
             } else {
@@ -256,11 +474,13 @@ fun MkvToolNixApp(
         scope.launch(Dispatchers.IO) {
             val snapshot = jobs.filter { job ->
                 (targetJobIds == null || job.id in targetJobIds) &&
-                    (job.status == JobStatus.PENDING || job.status == JobStatus.FAILED)
+                    (job.status == JobStatus.PENDING || job.status == JobStatus.FAILED || job.status == JobStatus.CANCELLED)
             }
             for (job in snapshot) {
+                if (MkvEngine.isCancelRequested() && snapshot.size > 1) break
                 executeAndTrackJob(job)
             }
+            MkvEngine.resetCancelFlag()
             withContext(Dispatchers.Main) {
                 isProcessing = false
                 if (snapshot.isEmpty()) {
@@ -272,39 +492,7 @@ fun MkvToolNixApp(
 
     val multiFilePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        if (uris.isNotEmpty()) {
-            statusText = "Inspecting ${uris.size} file(s)..."
-            scope.launch(Dispatchers.IO) {
-                val res = MkvEngine.inspectFiles(context, uris, sources.size)
-                withContext(Dispatchers.Main) {
-                    val wasEmpty = sources.isEmpty()
-                    sources = sources + res.sources
-                    tracks = tracks + res.tracks
-                    if (wasEmpty && res.chapters.isNotEmpty()) {
-                        chapters = res.chapters
-                    }
-                    if (wasEmpty && res.tags.isNotEmpty()) {
-                        tags = res.tags
-                    }
-                    if (wasEmpty && res.segmentTitle.isNotBlank()) {
-                        globalTitle = res.segmentTitle
-                    }
-                    infoDump = if (wasEmpty) {
-                        res.rawSummary
-                    } else {
-                        listOf(infoDump, res.rawSummary).joinToString(System.lineSeparator() + System.lineSeparator())
-                    }
-                    if (wasEmpty && res.sources.isNotEmpty()) {
-                        val suffix = if (isAppendMode) "_joined" else prefs.defaultOutputSuffix.ifBlank { "_muxed" }
-                        val ext = if (isAppendMode) "mkv" else outputContainer.ext
-                        outputFileName = "${res.sources.first().name.substringBeforeLast('.')}$suffix.$ext"
-                    }
-                    statusText = "Loaded ${res.tracks.size} track(s) from ${res.sources.size} file(s)."
-                }
-            }
-        }
-    }
+    ) { uris -> inspectAndMergeUris(uris, fromShareMenu = false) }
 
     val attachmentPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
@@ -312,7 +500,8 @@ fun MkvToolNixApp(
         if (uris.isNotEmpty()) {
             val added = uris.map { uri ->
                 val name = MkvEngine.resolveDisplayName(context, uri, "attachment.bin")
-                AttachmentItem(uri = uri, name = name, mimeType = MkvEngine.detectAttachmentMime(name))
+                val size = MkvEngine.resolveFileSize(context, uri)
+                AttachmentItem(uri = uri, name = name, mimeType = MkvEngine.detectAttachmentMime(name), sizeBytes = size)
             }
             attachments = attachments + added
             statusText = "Attached ${added.size} file(s)."
@@ -420,6 +609,51 @@ fun MkvToolNixApp(
         }
     }
 
+    fun applyTrackTemplate(template: TrackRuleTemplate) {
+        val prevSnapshot = UndoAction.TemplateApplied(
+            prevTracks = tracks,
+            prevContainer = outputContainer,
+            prevFileName = outputFileName
+        )
+        val allowedLangs = template.preferredLanguagesCsv
+            .split(",")
+            .map { it.trim().lowercase() }
+            .filter { it.isNotBlank() }
+            .toSet()
+
+        var markedDefaultAudio = false
+        val updatedTracks = tracks.map { track ->
+            val typeKept = when (track.type) {
+                "video" -> template.keepVideo
+                "audio" -> template.keepAudio
+                "subtitle" -> template.keepSubtitles
+                else -> false
+            }
+            val langMatches = allowedLangs.isEmpty() || track.type == "video" || track.language.lowercase() in allowedLangs
+            val selected = typeKept && langMatches
+
+            val setDefault = if (template.autoDefaultFirstAudio && selected && track.type == "audio" && !markedDefaultAudio) {
+                markedDefaultAudio = true
+                true
+            } else {
+                track.isDefault
+            }
+            val setForced = if (template.autoForcedMatch && selected && track.type == "subtitle" && allowedLangs.isNotEmpty() && track.language.lowercase() in allowedLangs) {
+                true
+            } else {
+                track.isForced
+            }
+            track.copy(selected = selected, isDefault = setDefault, isForced = setForced)
+        }
+
+        tracks = updatedTracks
+        outputContainer = template.defaultContainer
+        val firstBase = sources.firstOrNull()?.name?.substringBeforeLast('.') ?: outputFileName.substringBeforeLast('.')
+        outputFileName = "$firstBase${template.filenameSuffix}.${template.defaultContainer.ext}"
+        statusText = "Applied template '${template.name}'."
+        showUndoSnackbar("Applied '${template.name}'", prevSnapshot)
+    }
+
     fun buildCurrentMuxJob(): MuxJob {
         val active = tracks.filter { it.selected }
         return MuxJob(
@@ -443,7 +677,23 @@ fun MkvToolNixApp(
         )
     }
 
+    val (estimatedBytes, isEstimateApprox) = remember(
+        sources, tracks, attachments, trimStart, trimEnd, outputContainer, isAppendMode, keepAttachments
+    ) {
+        MkvEngine.estimateOutputSizeBytes(
+            sources = sources,
+            activeTracks = tracks.filter { it.selected },
+            attachments = attachments,
+            trimStart = trimStart,
+            trimEnd = trimEnd,
+            outputContainer = outputContainer,
+            isAppendMode = isAppendMode,
+            keepAttachments = keepAttachments
+        )
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             Column {
                 TopAppBar(
@@ -497,31 +747,46 @@ fun MkvToolNixApp(
             NavigationBar {
                 NavigationBarItem(
                     selected = bottomTab == 0,
-                    onClick = { bottomTab = 0 },
+                    onClick = {
+                        if (bottomTab != 0) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        bottomTab = 0
+                    },
                     icon = { Icon(MkvIcons.Workspace, contentDescription = "Muxer") },
                     label = { Text("Muxer", maxLines = 1, softWrap = false) }
                 )
                 NavigationBarItem(
                     selected = bottomTab == 1,
-                    onClick = { bottomTab = 1 },
+                    onClick = {
+                        if (bottomTab != 1) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        bottomTab = 1
+                    },
                     icon = { Icon(MkvIcons.Edit, contentDescription = "Chapters") },
                     label = { Text("Chapters", maxLines = 1, softWrap = false) }
                 )
                 NavigationBarItem(
                     selected = bottomTab == 2,
-                    onClick = { bottomTab = 2 },
+                    onClick = {
+                        if (bottomTab != 2) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        bottomTab = 2
+                    },
                     icon = { Icon(MkvIcons.Queue, contentDescription = "Jobs") },
                     label = { Text("Jobs", maxLines = 1, softWrap = false) }
                 )
                 NavigationBarItem(
                     selected = bottomTab == 3,
-                    onClick = { bottomTab = 3 },
+                    onClick = {
+                        if (bottomTab != 3) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        bottomTab = 3
+                    },
                     icon = { Icon(MkvIcons.Tools, contentDescription = "Tools") },
                     label = { Text("Tools", maxLines = 1, softWrap = false) }
                 )
                 NavigationBarItem(
                     selected = bottomTab == 4,
-                    onClick = { bottomTab = 4 },
+                    onClick = {
+                        if (bottomTab != 4) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        bottomTab = 4
+                    },
                     icon = { Icon(MkvIcons.Settings, contentDescription = "Settings") },
                     label = { Text("Settings", maxLines = 1, softWrap = false) }
                 )
@@ -555,6 +820,7 @@ fun MkvToolNixApp(
                             if (sources.isEmpty()) {
                                 statusText = "Add media files first using the + button."
                             } else {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 showExportSheet = true
                             }
                         },
@@ -570,238 +836,289 @@ fun MkvToolNixApp(
                 .padding(innerPadding)
                 .fillMaxSize()
         ) {
-            when (bottomTab) {
-                0 -> MuxerScreen(
-                    section = muxerSection,
-                    onSelectSection = { muxerSection = it },
-                    sources = sources,
-                    tracks = tracks,
-                    attachments = attachments,
-                    isAppendMode = isAppendMode,
-                    isProcessing = isProcessing,
-                    onToggleAppendMode = { append ->
-                        isAppendMode = append
-                        val firstSource = sources.firstOrNull()
-                        if (firstSource != null) {
-                            val suffix = if (append) "_joined" else prefs.defaultOutputSuffix.ifBlank { "_muxed" }
-                            val ext = if (append) "mkv" else outputContainer.ext
-                            outputFileName = "${firstSource.name.substringBeforeLast('.')}$suffix.$ext"
-                        }
-                    },
-                    onAddFiles = { multiFilePicker.launch(arrayOf("*/*")) },
-                    onAddAttachments = { attachmentPicker.launch(arrayOf("*/*")) },
-                    onRemoveSource = { src ->
-                        sources = sources.filterNot { it.id == src.id }
-                        tracks = tracks.filterNot { it.sourceId == src.id }
-                        statusText = "Removed ${src.name}"
-                    },
-                    onMoveSource = { from, to ->
-                        if (from in sources.indices && to in sources.indices && from != to) {
-                            sources = sources.toMutableList().apply { add(to, removeAt(from)) }
-                        }
-                    },
-                    onSelectAllTracks = { select ->
-                        tracks = tracks.map { it.copy(selected = select) }
-                    },
-                    onToggleTrack = { track, checked ->
-                        tracks = tracks.map { if (it.id == track.id) it.copy(selected = checked) else it }
-                    },
-                    onEditTrack = { editingTrack = it },
-                    onMoveTrack = { from, to ->
-                        if (from in tracks.indices && to in tracks.indices && from != to) {
-                            tracks = tracks.toMutableList().apply { add(to, removeAt(from)) }
-                        }
-                    },
-                    onExtractTrack = { track ->
-                        val src = sources.find { it.id == track.sourceId } ?: return@MuxerScreen
-                        isProcessing = true
-                        statusText = "Extracting ${track.type} track..."
-                        scope.launch(Dispatchers.IO) {
-                            val res = MkvEngine.extractTrackToDownloads(context, src, track)
-                            withContext(Dispatchers.Main) {
-                                isProcessing = false
-                                statusText = res.fold(onSuccess = { it }, onFailure = { "Extract Error: ${it.message}" })
+            AnimatedContent(
+                targetState = bottomTab,
+                transitionSpec = {
+                    fadeIn(tween(180)) togetherWith fadeOut(tween(130))
+                },
+                label = "mainTabTransition"
+            ) { tab ->
+                when (tab) {
+                    0 -> MuxerScreen(
+                        section = muxerSection,
+                        onSelectSection = { muxerSection = it },
+                        sources = sources,
+                        tracks = tracks,
+                        attachments = attachments,
+                        templatesCount = templates.size,
+                        isAppendMode = isAppendMode,
+                        isProcessing = isProcessing,
+                        onToggleAppendMode = { append ->
+                            isAppendMode = append
+                            val firstSource = sources.firstOrNull()
+                            if (firstSource != null) {
+                                val suffix = if (append) "_joined" else prefs.defaultOutputSuffix.ifBlank { "_muxed" }
+                                val ext = if (append) "mkv" else outputContainer.ext
+                                outputFileName = "${firstSource.name.substringBeforeLast('.')}$suffix.$ext"
                             }
-                        }
-                    },
-                    onRemoveAttachment = { att ->
-                        attachments = attachments.filterNot { it.id == att.id }
-                        statusText = "Removed attachment ${att.name}"
-                    }
-                )
-
-                1 -> ChaptersAndTagsScreen(
-                    section = chaptersTagsSection,
-                    onSelectSection = { chaptersTagsSection = it },
-                    chapters = chapters,
-                    primaryDurationMs = ((sources.firstOrNull()?.durationSec ?: 0.0) * 1000).toLong(),
-                    onAddChapter = {
-                        val nextStart = chapters.lastOrNull()?.endMs ?: 0L
-                        chapters = chapters + ChapterItem(
-                            startMs = nextStart,
-                            endMs = nextStart + 60000L,
-                            title = "Chapter ${chapters.size + 1}"
-                        )
-                    },
-                    onAutoGenerate = { generated -> chapters = generated },
-                    onImportChapters = { chapterImportPicker.launch(arrayOf("text/*", "application/xml", "*/*")) },
-                    onExportChapters = { asXml ->
-                        val base = sources.firstOrNull()?.name ?: outputFileName
-                        scope.launch(Dispatchers.IO) {
-                            val res = MkvEngine.exportChaptersToDownloads(context, chapters, base, asXml)
-                            withContext(Dispatchers.Main) {
-                                statusText = res.fold(onSuccess = { it }, onFailure = { "Chapter Export Error: ${it.message}" })
+                        },
+                        onAddFiles = { multiFilePicker.launch(arrayOf("*/*")) },
+                        onAddAttachments = { attachmentPicker.launch(arrayOf("*/*")) },
+                        onOpenTemplates = { showTemplatesSheet = true },
+                        onRemoveSource = { src ->
+                            val srcIdx = sources.indexOfFirst { it.id == src.id }
+                            val removedTracks = tracks.filter { it.sourceId == src.id }
+                            sources = sources.filterNot { it.id == src.id }
+                            tracks = tracks.filterNot { it.sourceId == src.id }
+                            statusText = "Removed ${src.name}"
+                            showUndoSnackbar("Removed ${src.name}", UndoAction.SourceRemoved(src, srcIdx.coerceAtLeast(0), removedTracks))
+                        },
+                        onMoveSource = { from, to ->
+                            if (from in sources.indices && to in sources.indices && from != to) {
+                                sources = sources.toMutableList().apply { add(to, removeAt(from)) }
                             }
-                        }
-                    },
-                    onEditChapter = { editingChapter = it },
-                    onDeleteChapter = { ch -> chapters = chapters.filterNot { it.id == ch.id } },
-                    tags = tags,
-                    onAddTag = { key, value ->
-                        if (key.isNotBlank() && value.isNotBlank()) {
-                            tags = tags + TagEntry(key = key.trim(), value = value.trim())
-                        }
-                    },
-                    onRemoveTag = { tag -> tags = tags.filterNot { it.id == tag.id } }
-                )
-
-                2 -> JobsScreen(
-                    section = jobsSection,
-                    onSelectSection = { jobsSection = it },
-                    jobs = jobs,
-                    history = history,
-                    canQueueCurrent = if (isAppendMode) sources.size >= 2 else tracks.any { it.selected },
-                    isProcessing = isProcessing,
-                    onQueueCurrentWorkspace = {
-                        jobs = jobs + buildCurrentMuxJob()
-                        statusText = "Added job to Current Jobs queue."
-                    },
-                    onOpenBatchWizard = { showBatchWizard = true },
-                    onRunQueue = { launchQueuedJobs(null) },
-                    onRetryJob = { failedJob -> launchQueuedJobs(setOf(failedJob.id)) },
-                    onRemoveJob = { job -> jobs = jobs.filterNot { it.id == job.id } },
-                    onRemoveHistoryEntry = { entry ->
-                        history = history.filterNot { it.id == entry.id }
-                        MkvHistoryStore.save(context, history)
-                    },
-                    onClearHistory = {
-                        history = emptyList()
-                        MkvHistoryStore.save(context, emptyList())
-                    }
-                )
-
-                3 -> ToolsScreen(
-                    section = toolsSection,
-                    onSelectSection = { toolsSection = it },
-                    isProcessing = isProcessing,
-                    headerSource = headerSource,
-                    headerTracks = headerTracks,
-                    headerTitle = headerTitle,
-                    headerOutputName = headerOutputName,
-                    canUseCurrentSource = sources.isNotEmpty(),
-                    onPickHeaderFile = { headerFilePicker.launch(arrayOf("*/*")) },
-                    onLoadCurrentForHeaderEdit = {
-                        val first = sources.firstOrNull()
-                        if (first != null) {
-                            headerSource = first
-                            headerTracks = tracks.filter { it.sourceId == first.id }
-                            headerTitle = globalTitle
-                            headerOutputName = "${first.name.substringBeforeLast('.')}_headers.mkv"
-                            statusText = "Loaded ${first.name} into Header Editor."
-                        }
-                    },
-                    onHeaderTitleChange = { headerTitle = it },
-                    onHeaderOutputNameChange = { headerOutputName = it },
-                    onEditHeaderTrack = { editingHeaderTrack = it },
-                    onApplyHeaderEdits = {
-                        val src = headerSource ?: return@ToolsScreen
-                        if (prefs.notificationsEnabled && !hasNotifPermission) {
-                            requestNotificationPermissionIfNeeded(forceAsk = false)
-                        }
-                        isProcessing = true
-                        val jobTitle = "Header Edit: ${src.name}"
-                        statusText = "Applying Matroska header edits..."
-                        val startWall = System.currentTimeMillis()
-                        if (prefs.notificationsEnabled) {
-                            MkvJobNotifications.showProgress(context, jobTitle, 0f, "Calculating...", 0L)
-                        }
-                        scope.launch(Dispatchers.IO) {
-                            val res = MkvEngine.applyHeaderEditsToDownloads(
-                                context = context,
-                                source = src,
-                                editedTracks = headerTracks,
-                                segmentTitle = headerTitle,
-                                outputFileName = headerOutputName
-                            ) { progress, etaText, elapsedMs ->
-                                if (prefs.notificationsEnabled) {
-                                    MkvJobNotifications.showProgress(context, jobTitle, progress, etaText, elapsedMs)
+                        },
+                        onSelectAllTracks = { select ->
+                            tracks = tracks.map { it.copy(selected = select) }
+                        },
+                        onToggleTrack = { track, checked ->
+                            tracks = tracks.map { if (it.id == track.id) it.copy(selected = checked) else it }
+                        },
+                        onEditTrack = { editingTrack = it },
+                        onMoveTrack = { from, to ->
+                            if (from in tracks.indices && to in tracks.indices && from != to) {
+                                tracks = tracks.toMutableList().apply { add(to, removeAt(from)) }
+                            }
+                        },
+                        onExtractTrack = { track ->
+                            val src = sources.find { it.id == track.sourceId } ?: return@MuxerScreen
+                            isProcessing = true
+                            statusText = "Extracting ${track.type} track..."
+                            scope.launch(Dispatchers.IO) {
+                                val res = MkvEngine.extractTrackToDownloads(context, src, track)
+                                withContext(Dispatchers.Main) {
+                                    isProcessing = false
+                                    statusText = res.fold(onSuccess = { it }, onFailure = { "Extract Error: ${it.message}" })
                                 }
                             }
-                            val elapsed = (System.currentTimeMillis() - startWall).coerceAtLeast(0L)
-                            val ok = res.isSuccess
-                            val msg = res.fold(onSuccess = { it }, onFailure = { "Header Edit Error: ${it.message}" })
-                            withContext(Dispatchers.Main) {
-                                isProcessing = false
-                                statusText = msg
-                                appendHistory(
-                                    JobHistoryEntry(
-                                        title = jobTitle,
-                                        outputFileName = headerOutputName,
-                                        containerLabel = "MKV Headers",
-                                        tracksSummary = "${headerTracks.size} streams",
-                                        succeeded = ok,
-                                        resultMessage = msg,
-                                        elapsedMs = elapsed
-                                    )
-                                )
-                                if (prefs.notificationsEnabled) {
-                                    MkvJobNotifications.showCompleted(
-                                        context = context,
-                                        jobId = "hdr_${System.currentTimeMillis()}",
-                                        jobTitle = jobTitle,
-                                        succeeded = ok,
-                                        resultMessage = msg,
-                                        elapsedMs = elapsed
-                                    )
-                                } else {
-                                    MkvJobNotifications.dismissProgress(context)
+                        },
+                        onRemoveTrack = { track ->
+                            val idx = tracks.indexOfFirst { it.id == track.id }
+                            if (idx >= 0) {
+                                tracks = tracks.filterNot { it.id == track.id }
+                                statusText = "Removed ${track.codec} [${track.language}]"
+                                showUndoSnackbar("Removed ${track.type} track", UndoAction.TrackRemoved(track, idx))
+                            }
+                        },
+                        onRemoveAttachment = { att ->
+                            val idx = attachments.indexOfFirst { it.id == att.id }
+                            attachments = attachments.filterNot { it.id == att.id }
+                            statusText = "Removed attachment ${att.name}"
+                            showUndoSnackbar("Removed ${att.name}", UndoAction.AttachmentRemoved(att, idx.coerceAtLeast(0)))
+                        }
+                    )
+
+                    1 -> ChaptersAndTagsScreen(
+                        section = chaptersTagsSection,
+                        onSelectSection = { chaptersTagsSection = it },
+                        chapters = chapters,
+                        primaryDurationMs = ((sources.firstOrNull()?.durationSec ?: 0.0) * 1000).toLong(),
+                        onAddChapter = {
+                            val nextStart = chapters.lastOrNull()?.endMs ?: 0L
+                            chapters = chapters + ChapterItem(
+                                startMs = nextStart,
+                                endMs = nextStart + 60000L,
+                                title = "Chapter ${chapters.size + 1}"
+                            )
+                        },
+                        onAutoGenerate = { generated -> chapters = generated },
+                        onImportChapters = { chapterImportPicker.launch(arrayOf("text/*", "application/xml", "*/*")) },
+                        onExportChapters = { asXml ->
+                            val base = sources.firstOrNull()?.name ?: outputFileName
+                            scope.launch(Dispatchers.IO) {
+                                val res = MkvEngine.exportChaptersToDownloads(context, chapters, base, asXml)
+                                withContext(Dispatchers.Main) {
+                                    statusText = res.fold(onSuccess = { it }, onFailure = { "Chapter Export Error: ${it.message}" })
                                 }
                             }
+                        },
+                        onEditChapter = { editingChapter = it },
+                        onDeleteChapter = { ch ->
+                            val idx = chapters.indexOfFirst { it.id == ch.id }
+                            chapters = chapters.filterNot { it.id == ch.id }
+                            showUndoSnackbar("Deleted chapter '${ch.title}'", UndoAction.ChapterRemoved(ch, idx.coerceAtLeast(0)))
+                        },
+                        tags = tags,
+                        onAddTag = { key, value ->
+                            if (key.isNotBlank() && value.isNotBlank()) {
+                                tags = tags + TagEntry(key = key.trim(), value = value.trim())
+                            }
+                        },
+                        onRemoveTag = { tag ->
+                            val idx = tags.indexOfFirst { it.id == tag.id }
+                            tags = tags.filterNot { it.id == tag.id }
+                            showUndoSnackbar("Removed tag '${tag.key}'", UndoAction.TagRemoved(tag, idx.coerceAtLeast(0)))
                         }
-                    },
-                    infoDump = infoDump
-                )
+                    )
 
-                4 -> SettingsScreen(
-                    prefs = prefs,
-                    hasNotificationPermission = hasNotifPermission,
-                    manifestHasNotificationPermission = manifestHasNotifPerm,
-                    onRequestNotificationPermission = {
-                        if (!manifestHasNotifPerm) {
-                            statusText = "Add POST_NOTIFICATIONS permission to AndroidManifest.xml first."
-                        } else {
-                            requestNotificationPermissionIfNeeded(forceAsk = true)
+                    2 -> JobsScreen(
+                        section = jobsSection,
+                        onSelectSection = { jobsSection = it },
+                        jobs = jobs,
+                        history = history,
+                        canQueueCurrent = if (isAppendMode) sources.size >= 2 else tracks.any { it.selected },
+                        isProcessing = isProcessing,
+                        onQueueCurrentWorkspace = {
+                            jobs = jobs + buildCurrentMuxJob()
+                            statusText = "Added job to Current Jobs queue."
+                        },
+                        onOpenBatchWizard = { showBatchWizard = true },
+                        onRunQueue = { launchQueuedJobs(null) },
+                        onCancelRunningJob = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            MkvEngine.cancelActiveJob()
+                            statusText = "Cancelling active job..."
+                        },
+                        onRetryJob = { failedJob ->
+                            jobs = jobs.map {
+                                if (it.id == failedJob.id) it.copy(status = JobStatus.PENDING, progress = 0f, etaText = "", resultMessage = "")
+                                else it
+                            }
+                            launchQueuedJobs(setOf(failedJob.id))
+                        },
+                        onRemoveJob = { job -> jobs = jobs.filterNot { it.id == job.id } },
+                        onShareHistoryEntry = { entry ->
+                            val ok = MkvEngine.shareOutputUri(context, entry.outputUriString, entry.mimeType, entry.outputFileName)
+                            if (!ok) statusText = "File unavailable to share (may have been moved or deleted)."
+                        },
+                        onRemoveHistoryEntry = { entry ->
+                            history = history.filterNot { it.id == entry.id }
+                            MkvHistoryStore.save(context, history)
+                        },
+                        onClearHistory = {
+                            history = emptyList()
+                            MkvHistoryStore.save(context, emptyList())
                         }
-                    },
-                    onOpenAndroidNotificationSettings = {
-                        MkvJobNotifications.openAppNotificationSettings(context)
-                    },
-                    onSendTestNotification = {
-                        val sent = MkvJobNotifications.sendTestNotification(context)
-                        statusText = if (sent) {
-                            "Sent test notification — tap it to open Job History."
-                        } else {
-                            "Notifications blocked — allow permission in System Settings."
+                    )
+
+                    3 -> ToolsScreen(
+                        section = toolsSection,
+                        onSelectSection = { toolsSection = it },
+                        isProcessing = isProcessing,
+                        headerSource = headerSource,
+                        headerTracks = headerTracks,
+                        headerTitle = headerTitle,
+                        headerOutputName = headerOutputName,
+                        canUseCurrentSource = sources.isNotEmpty(),
+                        onPickHeaderFile = { headerFilePicker.launch(arrayOf("*/*")) },
+                        onLoadCurrentForHeaderEdit = {
+                            val first = sources.firstOrNull()
+                            if (first != null) {
+                                headerSource = first
+                                headerTracks = tracks.filter { it.sourceId == first.id }
+                                headerTitle = globalTitle
+                                headerOutputName = "${first.name.substringBeforeLast('.')}_headers.mkv"
+                                statusText = "Loaded ${first.name} into Header Editor."
+                            }
+                        },
+                        onHeaderTitleChange = { headerTitle = it },
+                        onHeaderOutputNameChange = { headerOutputName = it },
+                        onEditHeaderTrack = { editingHeaderTrack = it },
+                        onApplyHeaderEdits = {
+                            val src = headerSource ?: return@ToolsScreen
+                            if (prefs.notificationsEnabled && !hasNotifPermission) {
+                                requestNotificationPermissionIfNeeded(forceAsk = false)
+                            }
+                            isProcessing = true
+                            val jobTitle = "Header Edit: ${src.name}"
+                            statusText = "Applying Matroska header edits..."
+                            val startWall = System.currentTimeMillis()
+                            if (prefs.notificationsEnabled) {
+                                MkvJobNotifications.showProgress(context, jobTitle, 0f, "Calculating...", 0L)
+                            }
+                            scope.launch(Dispatchers.IO) {
+                                val outcome = MkvEngine.applyHeaderEditsToDownloads(
+                                    context = context,
+                                    source = src,
+                                    editedTracks = headerTracks,
+                                    segmentTitle = headerTitle,
+                                    outputFileName = headerOutputName
+                                ) { progress, etaText, elapsedMs ->
+                                    if (prefs.notificationsEnabled) {
+                                        MkvJobNotifications.showProgress(context, jobTitle, progress, etaText, elapsedMs)
+                                    }
+                                }
+                                val elapsed = (System.currentTimeMillis() - startWall).coerceAtLeast(0L)
+                                withContext(Dispatchers.Main) {
+                                    isProcessing = false
+                                    statusText = outcome.message
+                                    if (outcome.succeeded) {
+                                        showShareSnackbar(outcome.message, outcome.outputUriString, outcome.mimeType, headerOutputName)
+                                    }
+                                    appendHistory(
+                                        JobHistoryEntry(
+                                            title = jobTitle,
+                                            outputFileName = headerOutputName,
+                                            containerLabel = "MKV Headers",
+                                            tracksSummary = "${headerTracks.size} streams",
+                                            succeeded = outcome.succeeded,
+                                            cancelled = outcome.cancelled,
+                                            outputUriString = outcome.outputUriString,
+                                            mimeType = outcome.mimeType,
+                                            resultMessage = outcome.message,
+                                            elapsedMs = elapsed
+                                        )
+                                    )
+                                    if (prefs.notificationsEnabled) {
+                                        MkvJobNotifications.showCompleted(
+                                            context = context,
+                                            jobId = "hdr_${System.currentTimeMillis()}",
+                                            jobTitle = jobTitle,
+                                            succeeded = outcome.succeeded,
+                                            cancelled = outcome.cancelled,
+                                            resultMessage = outcome.message,
+                                            elapsedMs = elapsed
+                                        )
+                                    } else {
+                                        MkvJobNotifications.dismissProgress(context)
+                                    }
+                                }
+                            }
+                        },
+                        infoDump = infoDump
+                    )
+
+                    4 -> SettingsScreen(
+                        prefs = prefs,
+                        hasNotificationPermission = hasNotifPermission,
+                        manifestHasNotificationPermission = manifestHasNotifPerm,
+                        onRequestNotificationPermission = {
+                            if (!manifestHasNotifPerm) {
+                                statusText = "Add POST_NOTIFICATIONS permission to AndroidManifest.xml first."
+                            } else {
+                                requestNotificationPermissionIfNeeded(forceAsk = true)
+                            }
+                        },
+                        onOpenAndroidNotificationSettings = {
+                            MkvJobNotifications.openAppNotificationSettings(context)
+                        },
+                        onSendTestNotification = {
+                            val sent = MkvJobNotifications.sendTestNotification(context)
+                            statusText = if (sent) {
+                                "Sent test notification — tap it to open Job History."
+                            } else {
+                                "Notifications blocked — allow permission in System Settings."
+                            }
+                        },
+                        onUpdatePrefs = { updated ->
+                            val prevChaptersPref = prefs.preserveChaptersByDefault
+                            onPrefsChange(updated)
+                            if (prevChaptersPref != updated.preserveChaptersByDefault) {
+                                keepChapters = updated.preserveChaptersByDefault
+                            }
                         }
-                    },
-                    onUpdatePrefs = { updated ->
-                        val prevChaptersPref = prefs.preserveChaptersByDefault
-                        onPrefsChange(updated)
-                        if (prevChaptersPref != updated.preserveChaptersByDefault) {
-                            keepChapters = updated.preserveChaptersByDefault
-                        }
-                    }
-                )
+                    )
+                }
             }
         }
     }
@@ -839,6 +1156,8 @@ fun MkvToolNixApp(
             keepTags = keepTags,
             onKeepTagsChange = { keepTags = it },
             isProcessing = isProcessing,
+            estimatedBytes = estimatedBytes,
+            isEstimateApproximate = isEstimateApprox,
             onDismiss = { showExportSheet = false },
             onQueueJob = {
                 jobs = jobs + buildCurrentMuxJob()
@@ -853,14 +1172,36 @@ fun MkvToolNixApp(
                 showExportSheet = false
                 bottomTab = 2
                 jobsSection = JobsSection.CURRENT
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 launchQueuedJobs(setOf(job.id))
             }
+        )
+    }
+
+    if (showTemplatesSheet) {
+        TemplatesModalBottomSheet(
+            templates = templates,
+            onApplyTemplate = { applyTrackTemplate(it) },
+            onSaveTemplate = { newTpl ->
+                val updated = listOf(newTpl) + templates
+                templates = updated
+                MkvTemplateStore.save(context, updated)
+                statusText = "Saved template '${newTpl.name}'."
+            },
+            onDeleteTemplate = { tpl ->
+                val updated = templates.filterNot { it.id == tpl.id }
+                templates = updated
+                MkvTemplateStore.save(context, updated)
+                statusText = "Deleted template '${tpl.name}'."
+            },
+            onDismiss = { showTemplatesSheet = false }
         )
     }
 
     if (showBatchWizard) {
         BatchRuleDialog(
             initialRule = pendingBatchRule,
+            templates = templates,
             onDismiss = { showBatchWizard = false },
             onPickBatchFiles = { rule ->
                 pendingBatchRule = rule

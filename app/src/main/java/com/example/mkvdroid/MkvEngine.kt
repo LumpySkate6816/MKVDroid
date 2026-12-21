@@ -25,6 +25,8 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicReference
 
 data class SourceFile(
     val id: String = UUID.randomUUID().toString(),
@@ -32,14 +34,16 @@ data class SourceFile(
     val name: String,
     val colorIndex: Int,
     val durationSec: Double = 0.0,
-    val formatName: String = ""
+    val formatName: String = "",
+    val sizeBytes: Long = 0L
 )
 
 data class AttachmentItem(
     val id: String = UUID.randomUUID().toString(),
     val uri: Uri,
     val name: String,
-    val mimeType: String
+    val mimeType: String,
+    val sizeBytes: Long = 0L
 )
 
 data class ChapterItem(
@@ -76,7 +80,8 @@ data class MediaTrack(
     val isVisualImpaired: Boolean = false,
     val isCommentary: Boolean = false,
     val isOriginal: Boolean = false,
-    val selected: Boolean = true
+    val selected: Boolean = true,
+    val bitrateBps: Long = 0L
 )
 
 data class InspectResult(
@@ -104,8 +109,30 @@ enum class JobStatus(val label: String) {
     PENDING("Pending"),
     RUNNING("Running"),
     DONE("Completed"),
+    CANCELLED("Cancelled"),
     FAILED("Failed")
 }
+
+data class MuxOutcome(
+    val succeeded: Boolean,
+    val cancelled: Boolean = false,
+    val message: String,
+    val outputUriString: String = "",
+    val mimeType: String = "video/x-matroska"
+)
+
+data class TrackRuleTemplate(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val keepVideo: Boolean = true,
+    val keepAudio: Boolean = true,
+    val keepSubtitles: Boolean = true,
+    val preferredLanguagesCsv: String = "eng,und",
+    val autoDefaultFirstAudio: Boolean = true,
+    val autoForcedMatch: Boolean = false,
+    val defaultContainer: OutputContainer = OutputContainer.MKV,
+    val filenameSuffix: String = "_muxed"
+)
 
 data class MuxJob(
     val id: String = UUID.randomUUID().toString(),
@@ -141,6 +168,9 @@ data class JobHistoryEntry(
     val containerLabel: String,
     val tracksSummary: String,
     val succeeded: Boolean,
+    val cancelled: Boolean = false,
+    val outputUriString: String = "",
+    val mimeType: String = "video/x-matroska",
     val resultMessage: String,
     val timestampMs: Long = System.currentTimeMillis(),
     val elapsedMs: Long = 0L
@@ -165,6 +195,9 @@ object MkvHistoryStore {
                     containerLabel = obj.optString("containerLabel", "MKV"),
                     tracksSummary = obj.optString("tracksSummary", ""),
                     succeeded = obj.optBoolean("succeeded", true),
+                    cancelled = obj.optBoolean("cancelled", false),
+                    outputUriString = obj.optString("outputUriString", ""),
+                    mimeType = obj.optString("mimeType", "video/x-matroska"),
                     resultMessage = obj.optString("resultMessage", ""),
                     timestampMs = obj.optLong("timestampMs", System.currentTimeMillis()),
                     elapsedMs = obj.optLong("elapsedMs", 0L)
@@ -186,6 +219,9 @@ object MkvHistoryStore {
                     put("containerLabel", e.containerLabel)
                     put("tracksSummary", e.tracksSummary)
                     put("succeeded", e.succeeded)
+                    put("cancelled", e.cancelled)
+                    put("outputUriString", e.outputUriString)
+                    put("mimeType", e.mimeType)
                     put("resultMessage", e.resultMessage)
                     put("timestampMs", e.timestampMs)
                     put("elapsedMs", e.elapsedMs)
@@ -194,6 +230,102 @@ object MkvHistoryStore {
         }
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
             .putString(KEY_ENTRIES, arr.toString())
+            .apply()
+    }
+}
+
+object MkvTemplateStore {
+    private const val PREF_NAME = "mkvdroid_templates"
+    private const val KEY_TEMPLATES = "rule_templates"
+
+    val defaultTemplates: List<TrackRuleTemplate> = listOf(
+        TrackRuleTemplate(
+            id = "builtin_eng_nosubs",
+            name = "English Only, No Subs",
+            keepVideo = true,
+            keepAudio = true,
+            keepSubtitles = false,
+            preferredLanguagesCsv = "eng,und",
+            autoDefaultFirstAudio = true,
+            autoForcedMatch = false,
+            defaultContainer = OutputContainer.MKV,
+            filenameSuffix = "_eng"
+        ),
+        TrackRuleTemplate(
+            id = "builtin_jpn_eng",
+            name = "Japanese Audio + Eng Subs",
+            keepVideo = true,
+            keepAudio = true,
+            keepSubtitles = true,
+            preferredLanguagesCsv = "jpn,eng,und",
+            autoDefaultFirstAudio = true,
+            autoForcedMatch = true,
+            defaultContainer = OutputContainer.MKV,
+            filenameSuffix = "_dual"
+        ),
+        TrackRuleTemplate(
+            id = "builtin_audio_mka",
+            name = "Audio Only (MKA)",
+            keepVideo = false,
+            keepAudio = true,
+            keepSubtitles = false,
+            preferredLanguagesCsv = "",
+            autoDefaultFirstAudio = true,
+            autoForcedMatch = false,
+            defaultContainer = OutputContainer.MKA,
+            filenameSuffix = "_audio"
+        )
+    )
+
+    fun load(context: Context): List<TrackRuleTemplate> {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_TEMPLATES, null) ?: return defaultTemplates
+        return try {
+            val arr = JSONArray(raw)
+            val parsed = (0 until arr.length()).mapNotNull { idx ->
+                val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val containerName = obj.optString("defaultContainer", OutputContainer.MKV.name)
+                val container = OutputContainer.entries.firstOrNull { it.name == containerName }
+                    ?: OutputContainer.MKV
+                TrackRuleTemplate(
+                    id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
+                    name = obj.optString("name", "Custom Rule"),
+                    keepVideo = obj.optBoolean("keepVideo", true),
+                    keepAudio = obj.optBoolean("keepAudio", true),
+                    keepSubtitles = obj.optBoolean("keepSubtitles", true),
+                    preferredLanguagesCsv = obj.optString("preferredLanguagesCsv", ""),
+                    autoDefaultFirstAudio = obj.optBoolean("autoDefaultFirstAudio", true),
+                    autoForcedMatch = obj.optBoolean("autoForcedMatch", false),
+                    defaultContainer = container,
+                    filenameSuffix = obj.optString("filenameSuffix", "_muxed")
+                )
+            }
+            if (parsed.isEmpty()) defaultTemplates else parsed
+        } catch (_: Exception) {
+            defaultTemplates
+        }
+    }
+
+    fun save(context: Context, templates: List<TrackRuleTemplate>) {
+        val arr = JSONArray()
+        templates.forEach { t ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", t.id)
+                    put("name", t.name)
+                    put("keepVideo", t.keepVideo)
+                    put("keepAudio", t.keepAudio)
+                    put("keepSubtitles", t.keepSubtitles)
+                    put("preferredLanguagesCsv", t.preferredLanguagesCsv)
+                    put("autoDefaultFirstAudio", t.autoDefaultFirstAudio)
+                    put("autoForcedMatch", t.autoForcedMatch)
+                    put("defaultContainer", t.defaultContainer.name)
+                    put("filenameSuffix", t.filenameSuffix)
+                }
+            )
+        }
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_TEMPLATES, arr.toString())
             .apply()
     }
 }
@@ -353,6 +485,7 @@ object MkvJobNotifications {
         jobId: String,
         jobTitle: String,
         succeeded: Boolean,
+        cancelled: Boolean = false,
         resultMessage: String,
         elapsedMs: Long
     ) {
@@ -365,6 +498,18 @@ object MkvJobNotifications {
         val durationNote = if (elapsedMs > 0L) "Took ${MkvEngine.formatDurationShort(elapsedMs)} • " else ""
         val body = "$durationNote$resultMessage"
 
+        val heading = when {
+            cancelled -> "Job Cancelled: $jobTitle"
+            succeeded -> "Job Done: $jobTitle"
+            else -> "Job Failed: $jobTitle"
+        }
+
+        val iconRes = when {
+            cancelled -> android.R.drawable.ic_menu_close_clear_cancel
+            succeeded -> android.R.drawable.stat_sys_download_done
+            else -> android.R.drawable.stat_notify_error
+        }
+
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(context, DONE_CHANNEL_ID)
         } else {
@@ -373,8 +518,8 @@ object MkvJobNotifications {
         }
 
         builder
-            .setSmallIcon(if (succeeded) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error)
-            .setContentTitle(if (succeeded) "Job Done: $jobTitle" else "Job Failed: $jobTitle")
+            .setSmallIcon(iconRes)
+            .setContentTitle(heading)
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))
             .setAutoCancel(true)
@@ -388,6 +533,28 @@ object MkvJobNotifications {
 }
 
 object MkvEngine {
+
+    @Volatile
+    private var activeSessionId: Long? = null
+
+    @Volatile
+    private var cancelRequested: Boolean = false
+
+    fun cancelActiveJob() {
+        cancelRequested = true
+        val id = activeSessionId
+        if (id != null) {
+            FFmpegKit.cancel(id)
+        } else {
+            FFmpegKit.cancel()
+        }
+    }
+
+    fun resetCancelFlag() {
+        cancelRequested = false
+    }
+
+    fun isCancelRequested(): Boolean = cancelRequested
 
     fun resolveDisplayName(context: Context, uri: Uri, fallback: String): String {
         try {
@@ -405,6 +572,146 @@ object MkvEngine {
         val path = uri.path ?: return fallback
         val decoded = Uri.decode(path)
         return decoded.substringAfterLast('/').substringAfterLast(':').ifBlank { fallback }
+    }
+
+    fun resolveFileSize(context: Context, uri: Uri): Long {
+        try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (idx >= 0 && !cursor.isNull(idx)) {
+                        val size = cursor.getLong(idx)
+                        if (size > 0L) return size
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return try {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length.coerceAtLeast(0L) } ?: 0L
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    fun formatBytes(bytes: Long): String {
+        if (bytes <= 0L) return "Unknown"
+        val kb = 1024.0
+        val mb = kb * 1024.0
+        val gb = mb * 1024.0
+        return when {
+            bytes >= gb -> String.format(Locale.US, "%.2f GB", bytes / gb)
+            bytes >= mb -> String.format(Locale.US, "%.1f MB", bytes / mb)
+            bytes >= kb -> String.format(Locale.US, "%.0f KB", bytes / kb)
+            else -> "$bytes B"
+        }
+    }
+
+    fun shareOutputUri(context: Context, uriString: String, mimeType: String, fileName: String): Boolean {
+        if (uriString.isBlank()) return false
+        return try {
+            val uri = Uri.parse(uriString)
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType.ifBlank { "video/x-matroska" }
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TITLE, fileName)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(sendIntent, "Share $fileName").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun estimateOutputSizeBytes(
+        sources: List<SourceFile>,
+        activeTracks: List<MediaTrack>,
+        attachments: List<AttachmentItem>,
+        trimStart: String,
+        trimEnd: String,
+        outputContainer: OutputContainer,
+        isAppendMode: Boolean,
+        keepAttachments: Boolean
+    ): Pair<Long, Boolean> {
+        if (sources.isEmpty()) return 0L to false
+
+        if (isAppendMode) {
+            val totalSize = sources.sumOf { it.sizeBytes }
+            return if (totalSize > 0L) {
+                (totalSize * 1.04).toLong() to true
+            } else {
+                val totalDurSec = sources.sumOf { it.durationSec }
+                if (totalDurSec > 0.0) (totalDurSec * 450_000.0).toLong() to true else 0L to true
+            }
+        }
+
+        val effectiveTracks = if (outputContainer == OutputContainer.MKA) {
+            activeTracks.filter { it.type != "video" }
+        } else {
+            activeTracks
+        }
+        if (effectiveTracks.isEmpty()) return 0L to false
+
+        val expectedMs = estimateMuxDurationMs(sources, effectiveTracks, trimStart, trimEnd)
+        val expectedSec = (expectedMs / 1000.0).coerceAtLeast(0.0)
+
+        var totalBytes = 0.0
+        var usedFallback = false
+
+        val tracksBySource = effectiveTracks.groupBy { it.sourceId }
+        for ((sourceId, selTracks) in tracksBySource) {
+            val src = sources.find { it.id == sourceId } ?: continue
+            val srcDurSec = src.durationSec
+            val trimRatio = if (srcDurSec > 0.0 && expectedSec > 0.0) {
+                (expectedSec / srcDurSec).coerceIn(0.02, 1.0)
+            } else {
+                1.0
+            }
+
+            val knownBitrateBps = selTracks.sumOf { it.bitrateBps }
+            val allHaveBitrate = selTracks.all { it.bitrateBps > 0L || it.type == "subtitle" }
+
+            if (allHaveBitrate && knownBitrateBps > 0L && expectedSec > 0.0) {
+                totalBytes += (knownBitrateBps * expectedSec) / 8.0
+                val subCount = selTracks.count { it.type == "subtitle" }
+                totalBytes += subCount * (expectedSec * 120.0)
+            } else if (src.sizeBytes > 0L) {
+                usedFallback = true
+                val hasVideo = selTracks.any { it.type == "video" }
+                val audioCount = selTracks.count { it.type == "audio" }
+                val subCount = selTracks.count { it.type == "subtitle" }
+                val weight = when {
+                    hasVideo -> (0.86 + audioCount * 0.07 + subCount * 0.008).coerceAtMost(1.0)
+                    audioCount > 0 -> (audioCount * 0.09 + subCount * 0.008).coerceAtMost(0.45)
+                    else -> (subCount * 0.006).coerceAtLeast(0.002)
+                }
+                totalBytes += src.sizeBytes * weight * trimRatio
+            } else {
+                usedFallback = true
+                val estBps = selTracks.sumOf { t ->
+                    when (t.type) {
+                        "video" -> if (t.bitrateBps > 0L) t.bitrateBps else 2_500_000L
+                        "audio" -> if (t.bitrateBps > 0L) t.bitrateBps else 192_000L
+                        else -> 2_000L
+                    }
+                }
+                if (expectedSec > 0.0) {
+                    totalBytes += (estBps * expectedSec) / 8.0
+                }
+            }
+        }
+
+        if (keepAttachments && outputContainer != OutputContainer.WEBM) {
+            totalBytes += attachments.sumOf { it.sizeBytes }
+        }
+
+        // Small container overhead (~1.5%)
+        val finalBytes = (totalBytes * 1.015).toLong().coerceAtLeast(0L)
+        return finalBytes to usedFallback
     }
 
     fun detectAttachmentMime(fileName: String): String {
@@ -506,9 +813,27 @@ object MkvEngine {
             onProgress(progress, etaText, elapsed)
         }
 
+        val latch = CountDownLatch(1)
+        val resultRef = AtomicReference<FFmpegSession?>()
+        cancelRequested = false
+
+        val startedSession = FFmpegKit.executeWithArgumentsAsync(cmd) { completed ->
+            resultRef.set(completed)
+            latch.countDown()
+        }
+        activeSessionId = startedSession.sessionId
+        if (cancelRequested) {
+            FFmpegKit.cancel(startedSession.sessionId)
+        }
+
         return try {
-            FFmpegKit.executeWithArguments(cmd)
+            latch.await()
+            resultRef.get() ?: startedSession
+        } catch (_: InterruptedException) {
+            FFmpegKit.cancel(startedSession.sessionId)
+            startedSession
         } finally {
+            activeSessionId = null
             FFmpegKitConfig.enableStatisticsCallback(null)
         }
     }
@@ -731,16 +1056,20 @@ object MkvEngine {
 
             val durSec = info?.duration?.toDoubleOrNull() ?: 0.0
             val fmt = info?.format ?: "unknown"
+            val fileSizeBytes = resolveFileSize(context, uri)
             val src = SourceFile(
                 uri = uri,
                 name = fileName,
                 colorIndex = currentIdx,
                 durationSec = durSec,
-                formatName = fmt
+                formatName = fmt,
+                sizeBytes = fileSizeBytes
             )
 
             summaryBuilder.appendLine("=== $fileName ===")
-            summaryBuilder.appendLine("Container: $fmt | Duration: ${formatTimestamp((durSec * 1000).toLong())}")
+            summaryBuilder.appendLine(
+                "Container: $fmt | Duration: ${formatTimestamp((durSec * 1000).toLong())} | Size: ${formatBytes(fileSizeBytes)}"
+            )
 
             if (startCount == 0 && newSources.isEmpty()) {
                 info?.tags?.let { tagObj ->
@@ -773,6 +1102,11 @@ object MkvEngine {
                 val isComm = disp?.optInt("comment", 0) == 1
                 val isOrig = disp?.optInt("original", 0) == 1
 
+                val rawBitrateBps = stream.getStringProperty("bit_rate")?.toLongOrNull()
+                    ?: stream.getStringProperty("TAG:BPS")?.toLongOrNull()
+                    ?: stream.getStringProperty("TAG:BPS-eng")?.toLongOrNull()
+                    ?: 0L
+
                 val extraInfo = when (type) {
                     "video" -> {
                         val w = stream.width ?: 0
@@ -789,7 +1123,7 @@ object MkvEngine {
                     "audio" -> {
                         val sr = stream.sampleRate ?: ""
                         val layout = stream.channelLayout ?: ""
-                        val br = stream.getStringProperty("bit_rate")?.toLongOrNull()?.let { "${it / 1000}kbps" } ?: ""
+                        val br = if (rawBitrateBps > 0L) "${rawBitrateBps / 1000}kbps" else ""
                         listOf(layout, if (sr.isNotBlank()) "${sr}Hz" else "", br)
                             .filter { it.isNotBlank() }
                             .joinToString(" ")
@@ -814,7 +1148,8 @@ object MkvEngine {
                     isHearingImpaired = isHI,
                     isVisualImpaired = isVI,
                     isCommentary = isComm,
-                    isOriginal = isOrig
+                    isOriginal = isOrig,
+                    bitrateBps = rawBitrateBps
                 )
             } ?: emptyList()
 
@@ -879,9 +1214,9 @@ object MkvEngine {
         globalTitle: String,
         outputFileName: String,
         onProgress: ((progress: Float, etaText: String, elapsedMs: Long) -> Unit)? = null
-    ): Result<String> {
+    ): MuxOutcome {
         if (sources.size < 2) {
-            return Result.failure(Exception("Add at least 2 files to use Join Parts Mode."))
+            return MuxOutcome(succeeded = false, message = "Add at least 2 files to use Join Parts Mode.")
         }
         val cleanBase = outputFileName.trim().removeSuffix(".mkv").removeSuffix(".MKV").ifBlank { "appended" }
         val finalName = "$cleanBase.mkv"
@@ -968,17 +1303,33 @@ object MkvEngine {
             val totalDurMs = (sources.sumOf { it.durationSec } * 1000.0).toLong().coerceAtLeast(0L)
             val session = executeWithProgress(cmd.toTypedArray(), totalDurMs, onProgress)
 
-            return if (ReturnCode.isSuccess(session.returnCode)) {
-                saveToDownloads(context, outFile, finalName, "video/x-matroska")
-                outFile.delete()
-                Result.success("Joined ${sources.size} parts seamlessly -> Downloads/$finalName")
-            } else {
-                outFile.delete()
-                Result.failure(Exception(extractFFmpegError(session.allLogsAsString)))
+            return when {
+                ReturnCode.isSuccess(session.returnCode) -> {
+                    val savedUri = saveToDownloads(context, outFile, finalName, "video/x-matroska")
+                    outFile.delete()
+                    MuxOutcome(
+                        succeeded = true,
+                        message = "Joined ${sources.size} parts seamlessly -> Downloads/$finalName",
+                        outputUriString = savedUri?.toString().orEmpty(),
+                        mimeType = "video/x-matroska"
+                    )
+                }
+                ReturnCode.isCancel(session.returnCode) || cancelRequested -> {
+                    outFile.delete()
+                    MuxOutcome(succeeded = false, cancelled = true, message = "Join job cancelled")
+                }
+                else -> {
+                    outFile.delete()
+                    MuxOutcome(succeeded = false, message = extractFFmpegError(session.allLogsAsString))
+                }
             }
         } catch (e: Exception) {
             outFile.delete()
-            return Result.failure(e)
+            return if (cancelRequested) {
+                MuxOutcome(succeeded = false, cancelled = true, message = "Join job cancelled")
+            } else {
+                MuxOutcome(succeeded = false, message = e.message ?: "Join failed")
+            }
         } finally {
             stagedFiles.forEach { it.delete() }
         }
@@ -1002,7 +1353,7 @@ object MkvEngine {
         keepAttachments: Boolean = true,
         keepTags: Boolean = true,
         onProgress: ((progress: Float, etaText: String, elapsedMs: Long) -> Unit)? = null
-    ): Result<String> {
+    ): MuxOutcome {
         val ext = outputContainer.ext
         val cleanBase = outputFileName.trim()
             .removeSuffix(".mkv").removeSuffix(".MKV")
@@ -1016,7 +1367,10 @@ object MkvEngine {
             activeTracks
         }
         if (effectiveTracks.isEmpty()) {
-            return Result.failure(Exception("No compatible tracks selected for ${outputContainer.label}."))
+            return MuxOutcome(
+                succeeded = false,
+                message = "No compatible tracks selected for ${outputContainer.label}."
+            )
         }
 
         val splitSec = splitTimeSeconds.trim().toIntOrNull()
@@ -1161,27 +1515,52 @@ object MkvEngine {
         val session = executeWithProgress(cmd.toTypedArray(), expectedMs, onProgress)
         chapterTempFile?.delete()
 
-        return if (ReturnCode.isSuccess(session.returnCode)) {
-            if (isSplitting) {
-                val parts = context.cacheDir.listFiles { f ->
-                    f.name.startsWith("${cleanBase}_part") && f.name.endsWith(".$ext")
-                }?.sortedBy { it.name } ?: emptyList()
+        return when {
+            ReturnCode.isSuccess(session.returnCode) -> {
+                if (isSplitting) {
+                    val parts = context.cacheDir.listFiles { f ->
+                        f.name.startsWith("${cleanBase}_part") && f.name.endsWith(".$ext")
+                    }?.sortedBy { it.name } ?: emptyList()
 
-                parts.forEach { part ->
-                    saveToDownloads(context, part, part.name, outputContainer.mime)
-                    part.delete()
+                    var firstUri = ""
+                    parts.forEachIndexed { idx, part ->
+                        val saved = saveToDownloads(context, part, part.name, outputContainer.mime)
+                        if (idx == 0 && saved != null) firstUri = saved.toString()
+                        part.delete()
+                    }
+                    MuxOutcome(
+                        succeeded = true,
+                        message = "Saved ${parts.size} split part(s) to Downloads",
+                        outputUriString = firstUri,
+                        mimeType = outputContainer.mime
+                    )
+                } else {
+                    val outFile = File(outPattern)
+                    val finalName = "$cleanBase.$ext"
+                    val saved = saveToDownloads(context, outFile, finalName, outputContainer.mime)
+                    outFile.delete()
+                    MuxOutcome(
+                        succeeded = true,
+                        message = "Saved to Downloads: $finalName",
+                        outputUriString = saved?.toString().orEmpty(),
+                        mimeType = outputContainer.mime
+                    )
                 }
-                Result.success("Saved ${parts.size} split part(s) to Downloads")
-            } else {
-                val outFile = File(outPattern)
-                val finalName = "$cleanBase.$ext"
-                saveToDownloads(context, outFile, finalName, outputContainer.mime)
-                outFile.delete()
-                Result.success("Saved to Downloads: $finalName")
             }
-        } else {
-            File(outPattern).delete()
-            Result.failure(Exception(extractFFmpegError(session.allLogsAsString)))
+            ReturnCode.isCancel(session.returnCode) || cancelRequested -> {
+                if (isSplitting) {
+                    context.cacheDir.listFiles { f ->
+                        f.name.startsWith("${cleanBase}_part") && f.name.endsWith(".$ext")
+                    }?.forEach { it.delete() }
+                } else {
+                    File(outPattern).delete()
+                }
+                MuxOutcome(succeeded = false, cancelled = true, message = "Job cancelled")
+            }
+            else -> {
+                File(outPattern).delete()
+                MuxOutcome(succeeded = false, message = extractFFmpegError(session.allLogsAsString))
+            }
         }
     }
 
@@ -1192,7 +1571,7 @@ object MkvEngine {
         segmentTitle: String,
         outputFileName: String,
         onProgress: ((progress: Float, etaText: String, elapsedMs: Long) -> Unit)? = null
-    ): Result<String> {
+    ): MuxOutcome {
         val cleanBase = outputFileName.trim().removeSuffix(".mkv").removeSuffix(".MKV").ifBlank {
             "${source.name.substringBeforeLast('.')}_headers"
         }
@@ -1232,13 +1611,25 @@ object MkvEngine {
 
         val expectedMs = (source.durationSec * 1000.0).toLong().coerceAtLeast(0L)
         val session = executeWithProgress(cmd.toTypedArray(), expectedMs, onProgress)
-        return if (ReturnCode.isSuccess(session.returnCode)) {
-            saveToDownloads(context, outFile, finalName, "video/x-matroska")
-            outFile.delete()
-            Result.success("Header edits saved -> Downloads/$finalName")
-        } else {
-            outFile.delete()
-            Result.failure(Exception(extractFFmpegError(session.allLogsAsString)))
+        return when {
+            ReturnCode.isSuccess(session.returnCode) -> {
+                val saved = saveToDownloads(context, outFile, finalName, "video/x-matroska")
+                outFile.delete()
+                MuxOutcome(
+                    succeeded = true,
+                    message = "Header edits saved -> Downloads/$finalName",
+                    outputUriString = saved?.toString().orEmpty(),
+                    mimeType = "video/x-matroska"
+                )
+            }
+            ReturnCode.isCancel(session.returnCode) || cancelRequested -> {
+                outFile.delete()
+                MuxOutcome(succeeded = false, cancelled = true, message = "Header edit cancelled")
+            }
+            else -> {
+                outFile.delete()
+                MuxOutcome(succeeded = false, message = extractFFmpegError(session.allLogsAsString))
+            }
         }
     }
 
@@ -1246,7 +1637,7 @@ object MkvEngine {
         context: Context,
         job: MuxJob,
         onProgress: ((progress: Float, etaText: String, elapsedMs: Long) -> Unit)? = null
-    ): Result<String> {
+    ): MuxOutcome {
         return if (job.isAppendMode) {
             appendFilesToDownloads(
                 context = context,
