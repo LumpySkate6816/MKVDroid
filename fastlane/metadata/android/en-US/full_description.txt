@@ -1,0 +1,30 @@
+MKVDroid is an open-source Material 3 Android utility for inspecting, multiplexing, trimming, splitting, and joining Matroska (.mkv, .mka, .webm) files—inspired by the desktop MKVToolNix workflow.
+
+Features:
+
+Muxer (MKV / MKA / WebM)
+• Lossless stream copying (-c copy) saved directly to your device's Downloads folder.
+• Multi-source inspection with color-coded source cards and long-press drag-to-reorder for files and tracks.
+• Append / Join Parts Mode to concatenate video clips seamlessly while keeping audio synced.
+• Edit track titles, ISO 639-2 language codes, audio/subtitle delay (ms), stretch factor, and video aspect ratio or rotation.
+• Full stream disposition flags: Default, Forced, SDH, Visual Impaired, Commentary, and Original.
+• One-tap extraction of individual audio or subtitle streams.
+• Embed attachments (.ttf / .otf fonts, cover art) and perform lossless timestamp trimming or splitting.
+
+Chapters & Global Tags
+• Import and export chapters in Matroska XML, OGM, and FFMETADATA1 formats.
+• Add custom chapters, edit timestamps, or auto-generate equal chapters.
+• Edit global Matroska metadata tags and container titles.
+
+Jobs & History
+• Queue and run Batch Episode jobs with custom language and subtitle rules.
+• Live progress bar with percentage, elapsed time, and ETA.
+• Saved history of completed and failed jobs, plus optional Android progress and completion notifications.
+
+Tools & Customization
+• Matroska Header Editor for updating track headers, titles, languages, and flags.
+• Media Info inspector powered by FFprobe.
+• Theme modes (System, Dark, Light, and pure black AMOLED) with 5 accent color swatches and configurable output defaults.
+
+Legal & Credits:
+Powered by FFmpegKit (LGPL v3.0). MKVDroid is an independent open-source project licensed under the MIT License and is not affiliated with or endorsed by Moritz Bunkus or the official MKVToolNix project.

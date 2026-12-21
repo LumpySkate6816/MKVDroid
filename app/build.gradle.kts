@@ -41,6 +41,11 @@ android {
             isUniversalApk = true // set to false if you don't want the big all-in-one APK
         }
     }
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
 }
 
 dependencies {
