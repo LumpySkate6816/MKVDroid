@@ -2,8 +2,8 @@
 
 A fast, modern, on-device **Matroska (`.mkv`, `.mka`, `.webm`) muxer, header editor, and media inspector** for Android built with Jetpack Compose, Material 3, and FFmpegKit.
 
-> **Current Version:** `v1.2.0`
-> **Package:** `com.example.mkvdroid`
+> **Current Version:** `v1.2.1`
+> **Package:** `com.lumpyskate.mkvdroid`
 
 ---
 
@@ -131,6 +131,11 @@ To let other apps share files straight into MKVDroid, add this `<intent-filter>`
 
 ## Changelog Highlights
 
+- **v1.2.1**
+  - Multi-language localization with **automatic system language detection** and instant live switching in **Settings > Language**
+  - **7 supported languages:** Magyar (complete primary translation), English, Deutsch, Español, Français, Polski, and Română
+  - Translated all screens, dialogs, bottom sheets, Container & Stream Inspector, status messages, Undo/Share snackbars, and job completion notifications
+  - Added `AppStrings.kt` and updated package name to `com.lumpyskate.mkvdroid`
 - **v1.2.0**
   - Categorized, filterable, sortable **Container & Stream Inspector** with Raw copy mode
   - Reusable **Track Rule Templates** with Undo support
