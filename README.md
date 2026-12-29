@@ -2,8 +2,20 @@
 
 A fast, modern, on-device **Matroska (`.mkv`, `.mka`, `.webm`) muxer, header editor, and media inspector** for Android built with Jetpack Compose, Material 3, and FFmpegKit.
 
-> **Current Version:** `v1.2.1`
+> **Current Version:** `v1.2.2`
 > **Package:** `com.lumpyskate.mkvdroid`
+
+---
+
+## Screenshots
+
+| Muxer Workspace | Adaptive Landscape Mode |
+| :---: | :---: |
+| ![Muxer Workspace](media/muxer.png) | ![Adaptive Landscape Mode](media/landscape.png) |
+
+| Container & Stream Inspector | Jobs Queue & Activity Log |
+| :---: | :---: |
+| ![Container & Stream Inspector](media/inspector.png) | ![Jobs Queue & Activity Log](media/jobs.png) |
 
 ---
 
@@ -14,7 +26,7 @@ A fast, modern, on-device **Matroska (`.mkv`, `.mka`, `.webm`) muxer, header edi
 - **Join Parts (Append) Mode:** Concatenate multiple compatible parts into a single `.mkv` output saved straight to `Downloads`.
 - **Search & Filter Tracks:** Filter by track type (`All`, `Video`, `Audio`, `Subtitle`) and search instantly by title, codec, language, or source filename.
 - **Drag-to-Reorder & Swipe Gestures:** Long-press to reorder tracks/sources with tactile haptic ticks; swipe a track **right** to extract it or **left** to remove it.
-- **Track Editing:** Adjust title, ISO language code, delay (ms), stretch factor, aspect ratio, rotation, and flags (`Default`, `Forced`, `SDH`, `AD`, `Commentary`, `Original`).
+- **Track Editing:** Adjust title, ISO language code (with quick ISO preset chips), delay (ms), stretch factor, aspect ratio, rotation, and flags (`Default`, `Forced`, `SDH`, `AD`, `Commentary`, `Original`).
 - **Attachments Manager:** Bundle fonts, cover art, and other attachments with automatic MIME detection and file sizes.
 - **Batch Rule Dialog & Reusable Templates:** Save custom presets (kept track types, preferred languages, default container, filename suffix) and apply them across loaded tracks with instant Undo support.
 - **Undo Snackbar:** Quickly restore accidentally removed tracks, sources, attachments, chapters, tags, or reverted templates.
@@ -37,7 +49,7 @@ A fast, modern, on-device **Matroska (`.mkv`, `.mka`, `.webm`) muxer, header edi
 
 ### Job Queue, History & Notifications
 - **Live Progress & Cancel:** Async cancelable FFmpegKit sessions display live progress bars with elapsed time and ETA.
-- **Quick Retry:** Retry cancelled or failed jobs in a single tap.
+- **Quick Retry & Duplicate:** Retry cancelled/failed jobs or duplicate queued/completed job setups in a single tap.
 - **Persistent Job History:** Keeps completed, cancelled, and failed jobs locally across app restarts.
 - **Share Completed Outputs:** Share saved files directly from the completion snackbar or from Job History.
 - **Android Progress & Completion Alerts:** Dedicated notification channels for active mux progress and completion/cancellation alerts (tap notification to jump straight to Jobs/History).
@@ -48,7 +60,7 @@ A fast, modern, on-device **Matroska (`.mkv`, `.mka`, `.webm`) muxer, header edi
 ### Personalization & Motion
 - **Themes:** System, Dark, Light, and **AMOLED** true black.
 - **Accent Palettes:** Cyan, Emerald, Violet, Amber, and Coral.
-- **Smooth Material 3 Motion & Haptics:** Subtle tab/section transitions, animated progress bars, collapsible cards, and crisp haptic feedback.
+- **Adaptive & Predictive UI:** Responsive portrait `NavigationBar` and landscape `NavigationRail` + two-column workspaces that preserve state across rotation, plus smooth Material 3 motion, haptics, and Android predictive back navigation.
 
 ---
 
@@ -65,10 +77,11 @@ A fast, modern, on-device **Matroska (`.mkv`, `.mka`, `.webm`) muxer, header edi
 ## Project Setup
 
 ### 1. Source Files
-Place the three self-contained Kotlin files in your Android app module:
+Place the four self-contained Kotlin files in your Android app module:
 
 | File | Target Path |
 | --- | --- |
+| `AppStrings.kt` | `mkvdroid` |
 | `MkvEngine.kt` | `mkvdroid` |
 | `WorkspaceScreens.kt` | `mkvdroid` |
 | `MainActivity.kt` | `mkvdroid` |
@@ -99,10 +112,14 @@ android {
 ```
 
 ### 4. `AndroidManifest.xml` Configuration
-Add notification permission above `<application>` (required on Android 13+):
+Add notification permission above `<application>` (required on Android 13+) and enable predictive back animations on `<application>` (Android 14+):
 
 ```xml
 <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+<application
+    ...
+    android:enableOnBackInvokedCallback="true">
 ```
 
 To let other apps share files straight into MKVDroid, add this `<intent-filter>` inside `<activity android:name=".MainActivity">`:
@@ -131,6 +148,12 @@ To let other apps share files straight into MKVDroid, add this `<intent-filter>`
 
 ## Changelog Highlights
 
+- **v1.2.2**
+  - **Rotation State Persistence:** Moved workspace files, tracks, dialogs, logs, and active jobs into `MkvWorkspaceViewModel` so rotating the screen no longer resets your session
+  - **Adaptive Landscape Layout:** Added a left `NavigationRail` and responsive two-column workspaces across all 5 tabs on landscape and wide screens
+  - **Android Predictive Back Navigation:** Starts on **Muxer** by default; swiping back from any secondary tab triggers a smooth predictive shrink/slide back to **Muxer**, and pressing back on **Muxer** exits cleanly
+  - **Quality-of-Life Tools:** Clickable **Activity Log** bottom sheet (with **Copy** and **Clear**), Muxer summary strip (active tracks, duration, bitrate, total size), quick ISO language preset chips (`pol`, `ron`, etc.), **Duplicate** job setup in Queue & History, and confirmation dialogs before destructive Clear actions
+  - Updated all 7 languages (`HU`, `EN`, `DE`, `ES`, `FR`, `PL`, `RO`) with the new v1.2.2 strings
 - **v1.2.1**
   - Multi-language localization with **automatic system language detection** and instant live switching in **Settings > Language**
   - **7 supported languages:** Magyar (complete primary translation), English, Deutsch, Español, Français, Polski, and Română

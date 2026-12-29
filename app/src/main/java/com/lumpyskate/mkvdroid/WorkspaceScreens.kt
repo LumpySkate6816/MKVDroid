@@ -353,8 +353,14 @@ val SourcePalette = listOf(
 
 fun colorForSource(index: Int): Color = SourcePalette[index % SourcePalette.size]
 
-val QuickIsoLanguages = listOf("und", "eng", "jpn", "hun", "spa", "fre", "ger", "kor")
+val QuickIsoLanguages = listOf("und", "eng", "hun", "jpn", "ger", "spa", "fre", "pol", "ron", "kor")
 val QuickTagPresets = listOf("ARTIST", "DIRECTOR", "GENRE", "DATE_RELEASED", "COMMENT", "COPYRIGHT", "ALBUM")
+
+data class StatusLogEntry(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val timeLabel: String,
+    val message: String
+)
 
 enum class AppThemeMode(val label: String) {
     SYSTEM("System"),
@@ -589,6 +595,7 @@ fun MuxerScreen(
     templatesCount: Int,
     isAppendMode: Boolean,
     isProcessing: Boolean,
+    isLandscapeWide: Boolean = false,
     onToggleAppendMode: (Boolean) -> Unit,
     onAddFiles: () -> Unit,
     onAddAttachments: () -> Unit,
@@ -605,34 +612,61 @@ fun MuxerScreen(
 ) {
     val s = LocalMkvStrings.current
     Column(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMedium))
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            MkvSegmentedControl(
-                options = listOf(
-                    "${s.segStreams} (${tracks.count { it.selected }})",
-                    "${s.segAttachments} (${attachments.size})"
-                ),
-                selectedIndex = if (section == MuxerSection.STREAMS) 0 else 1,
-                onSelect = { idx ->
-                    onSelectSection(if (idx == 0) MuxerSection.STREAMS else MuxerSection.ATTACHMENTS)
-                }
-            )
-
-            AnimatedVisibility(
-                visible = section == MuxerSection.STREAMS,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(140))
+        if (isLandscapeWide && section == MuxerSection.STREAMS) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                MkvSegmentedControl(
+                    options = listOf(
+                        "${s.segStreams} (${tracks.count { it.selected }})",
+                        "${s.segAttachments} (${attachments.size})"
+                    ),
+                    selectedIndex = 0,
+                    onSelect = { idx ->
+                        onSelectSection(if (idx == 0) MuxerSection.STREAMS else MuxerSection.ATTACHMENTS)
+                    },
+                    modifier = Modifier.weight(1f)
+                )
                 MkvSegmentedControl(
                     options = listOf(s.segStreams, s.joinPartsMode),
                     selectedIndex = if (isAppendMode) 1 else 0,
-                    onSelect = { idx -> onToggleAppendMode(idx == 1) }
+                    onSelect = { idx -> onToggleAppendMode(idx == 1) },
+                    modifier = Modifier.weight(1f)
                 )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMedium))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MkvSegmentedControl(
+                    options = listOf(
+                        "${s.segStreams} (${tracks.count { it.selected }})",
+                        "${s.segAttachments} (${attachments.size})"
+                    ),
+                    selectedIndex = if (section == MuxerSection.STREAMS) 0 else 1,
+                    onSelect = { idx ->
+                        onSelectSection(if (idx == 0) MuxerSection.STREAMS else MuxerSection.ATTACHMENTS)
+                    }
+                )
+
+                AnimatedVisibility(
+                    visible = section == MuxerSection.STREAMS,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(140))
+                ) {
+                    MkvSegmentedControl(
+                        options = listOf(s.segStreams, s.joinPartsMode),
+                        selectedIndex = if (isAppendMode) 1 else 0,
+                        onSelect = { idx -> onToggleAppendMode(idx == 1) }
+                    )
+                }
             }
         }
 
@@ -652,6 +686,7 @@ fun MuxerScreen(
                     templatesCount = templatesCount,
                     isAppendMode = isAppendMode,
                     isProcessing = isProcessing,
+                    isLandscapeWide = isLandscapeWide,
                     onAddFiles = onAddFiles,
                     onOpenTemplates = onOpenTemplates,
                     onRemoveSource = onRemoveSource,
@@ -665,9 +700,75 @@ fun MuxerScreen(
                 )
                 MuxerSection.ATTACHMENTS -> AttachmentsSubScreen(
                     attachments = attachments,
+                    isLandscapeWide = isLandscapeWide,
                     onAddAttachments = onAddAttachments,
                     onRemoveAttachment = onRemoveAttachment
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MuxerSummaryStrip(
+    sources: List<SourceFile>,
+    tracks: List<MediaTrack>,
+    isAppendMode: Boolean
+) {
+    val s = LocalMkvStrings.current
+    val totalDurSec = remember(sources, isAppendMode) {
+        if (isAppendMode) sources.sumOf { it.durationSec }
+        else sources.maxOfOrNull { it.durationSec } ?: 0.0
+    }
+    val selectedBitrate = remember(sources, tracks) {
+        val trkBps = tracks.filter { it.selected && it.bitrateBps > 0L }.sumOf { it.bitrateBps }
+        if (trkBps > 0L) trkBps else sources.sumOf { it.overallBitrateBps }
+    }
+    val totalSize = remember(sources) { sources.sumOf { it.sizeBytes } }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (isAppendMode) "${sources.size} ${s.partsWord}" else "${tracks.count { it.selected }}/${tracks.size} ${s.tracksWord}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (totalDurSec > 0.0) {
+                    Text(
+                        text = MkvEngine.formatDurationShort((totalDurSec * 1000.0).toLong()),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                if (selectedBitrate > 0L) {
+                    Text(
+                        text = MkvEngine.formatBitrate(selectedBitrate),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (totalSize > 0L) {
+                    Text(
+                        text = MkvEngine.formatBytes(totalSize),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
@@ -681,6 +782,7 @@ private fun StreamsSubScreen(
     templatesCount: Int,
     isAppendMode: Boolean,
     isProcessing: Boolean,
+    isLandscapeWide: Boolean = false,
     onAddFiles: () -> Unit,
     onOpenTemplates: () -> Unit,
     onRemoveSource: (SourceFile) -> Unit,
@@ -732,7 +834,7 @@ private fun StreamsSubScreen(
                 .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            ElevatedCard(modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -755,11 +857,263 @@ private fun StreamsSubScreen(
         return
     }
 
+    if (isLandscapeWide) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(0.42f)
+                    .fillMaxHeight(),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    MuxerSummaryStrip(sources = sources, tracks = tracks, isAppendMode = isAppendMode)
+                }
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("${s.sourceFilesTitle} (${sources.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            s.longPressReorder,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                itemsIndexed(sources, key = { _, item -> "lsrc_${item.id}" }) { index, src ->
+                    val badgeColor = colorForSource(src.colorIndex)
+                    val isBeingDragged = draggedSourceId == src.id
+                    var itemHeightPx by remember { mutableFloatStateOf(with(density) { 46.dp.toPx() }) }
+                    val elevation by animateDpAsState(
+                        targetValue = if (isBeingDragged) 8.dp else 1.dp,
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        label = "lsrcElev"
+                    )
+                    Surface(
+                        shadowElevation = elevation,
+                        tonalElevation = if (isBeingDragged) 6.dp else 2.dp,
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(
+                            if (isBeingDragged) 2.dp else 1.dp,
+                            badgeColor.copy(alpha = if (isBeingDragged) 1f else 0.65f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onSizeChanged { if (it.height > 0) itemHeightPx = it.height.toFloat() }
+                            .zIndex(if (isBeingDragged) 10f else 0f)
+                            .graphicsLayer {
+                                translationY = if (isBeingDragged) sourceDragDeltaY else 0f
+                                scaleX = if (isBeingDragged) 1.02f else 1f
+                                scaleY = if (isBeingDragged) 1.02f else 1f
+                            }
+                            .pointerInput(src.id) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        draggedSourceId = src.id
+                                        sourceDragDeltaY = 0f
+                                    },
+                                    onDragEnd = { draggedSourceId = null; sourceDragDeltaY = 0f },
+                                    onDragCancel = { draggedSourceId = null; sourceDragDeltaY = 0f },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        val curIdx = currentSources.indexOfFirst { it.id == src.id }
+                                        if (curIdx < 0) return@detectDragGesturesAfterLongPress
+                                        val pitchPx = (itemHeightPx + spacingPx).coerceAtLeast(1f)
+                                        val minAllowed = if (curIdx == 0) 0f else -pitchPx * 1.15f
+                                        val maxAllowed = if (curIdx == currentSources.lastIndex) 0f else pitchPx * 1.15f
+                                        sourceDragDeltaY = (sourceDragDeltaY + dragAmount.y).coerceIn(minAllowed, maxAllowed)
+                                        if (sourceDragDeltaY >= pitchPx * 0.65f && curIdx < currentSources.lastIndex) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onMoveSource(curIdx, curIdx + 1)
+                                            sourceDragDeltaY -= pitchPx
+                                        } else if (sourceDragDeltaY <= -pitchPx * 0.65f && curIdx > 0) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onMoveSource(curIdx, curIdx - 1)
+                                            sourceDragDeltaY += pitchPx
+                                        }
+                                    }
+                                )
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("⋮⋮", style = MaterialTheme.typography.titleMedium, color = badgeColor, modifier = Modifier.padding(end = 8.dp))
+                            Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(badgeColor))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("#${index + 1}  ${src.name}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val meta = listOfNotNull(
+                                    if (src.sizeBytes > 0L) MkvEngine.formatBytes(src.sizeBytes) else null,
+                                    if (src.durationSec > 0.0) MkvEngine.formatDurationShort((src.durationSec * 1000.0).toLong()) else null
+                                ).joinToString(" · ")
+                                if (meta.isNotBlank()) {
+                                    Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            IconButton(onClick = { onRemoveSource(src) }, modifier = Modifier.size(28.dp)) {
+                                Icon(MkvIcons.Close, contentDescription = s.swipeRemove, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(0.58f)
+                    .fillMaxHeight(),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 104.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (!isAppendMode) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("${s.tracksTitle} (${tracks.count { it.selected }}/${tracks.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onOpenTemplates()
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                        modifier = Modifier.height(30.dp)
+                                    ) {
+                                        Icon(MkvIcons.Bookmark, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("${s.templates} ($templatesCount)", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    if (tracks.isNotEmpty()) {
+                                        TextButton(onClick = { onSelectAllTracks(true) }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(30.dp)) {
+                                            Text(s.all, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        TextButton(onClick = { onSelectAllTracks(false) }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(30.dp)) {
+                                            Text(s.none, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                            }
+                            if (tracks.isNotEmpty()) {
+                                OutlinedTextField(
+                                    value = trackSearchQuery,
+                                    onValueChange = { trackSearchQuery = it },
+                                    placeholder = { Text(s.searchTracksPlaceholder, style = MaterialTheme.typography.bodySmall) },
+                                    leadingIcon = { Icon(MkvIcons.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    trailingIcon = {
+                                        if (trackSearchQuery.isNotEmpty()) {
+                                            IconButton(onClick = { trackSearchQuery = "" }, modifier = Modifier.size(32.dp)) {
+                                                Icon(MkvIcons.Close, contentDescription = s.clear, modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                    },
+                                    singleLine = true,
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf("all" to s.all, "video" to s.video, "audio" to s.audio, "subtitle" to s.subtitles).forEach { (key, label) ->
+                                        FilterChip(
+                                            selected = trackTypeFilter == key,
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                trackTypeFilter = key
+                                            },
+                                            shape = CircleShape,
+                                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (filteredTracks.isEmpty() && tracks.isNotEmpty()) {
+                        item {
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(s.noMatchingTracks, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                                    TextButton(onClick = { trackSearchQuery = ""; trackTypeFilter = "all" }) { Text(s.clearSearchFilters) }
+                                }
+                            }
+                        }
+                    }
+                    itemsIndexed(filteredTracks, key = { _, item -> "ltrk_${item.id}" }) { _, track ->
+                        val srcColor = colorForSource(track.sourceColorIndex)
+                        val titleSuffix = if (track.title.isNotBlank()) " · ${track.title}" else ""
+                        val extraSuffix = if (track.details.isNotBlank()) " (${track.details})" else ""
+                        val headerLabel = "${track.type.uppercase()} · ${track.codec}$extraSuffix [${track.language}]$titleSuffix"
+                        val canExtract = track.type in listOf("audio", "subtitle")
+                        Card(
+                            border = BorderStroke(1.5.dp, srcColor.copy(alpha = 0.75f)),
+                            modifier = Modifier.fillMaxWidth().clickable { onEditTrack(track) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = track.selected, onCheckedChange = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleTrack(track, it)
+                                })
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(headerLabel, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text("${track.sourceName} (#${track.streamIndex})", color = srcColor, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (canExtract) {
+                                    IconButton(onClick = { onExtractTrack(track) }, enabled = !isProcessing, modifier = Modifier.size(34.dp)) {
+                                        Icon(MkvIcons.Download, contentDescription = s.extract, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                                IconButton(onClick = { onRemoveTrack(track) }, enabled = !isProcessing, modifier = Modifier.size(34.dp)) {
+                                    Icon(MkvIcons.Delete, contentDescription = s.swipeRemove, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    item {
+                        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(s.joinPartsActiveTitle, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                Text(s.joinPartsActiveBody, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 152.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        item {
+            MuxerSummaryStrip(sources = sources, tracks = tracks, isAppendMode = isAppendMode)
+        }
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1269,6 +1623,7 @@ private fun StreamsSubScreen(
 @Composable
 private fun AttachmentsSubScreen(
     attachments: List<AttachmentItem>,
+    isLandscapeWide: Boolean = false,
     onAddAttachments: () -> Unit,
     onRemoveAttachment: (AttachmentItem) -> Unit
 ) {
@@ -1280,7 +1635,7 @@ private fun AttachmentsSubScreen(
                 .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            ElevatedCard(modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1305,32 +1660,57 @@ private fun AttachmentsSubScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 152.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = if (isLandscapeWide) 104.dp else 152.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        itemsIndexed(attachments, key = { _, item -> item.id }) { _, att ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .padding(14.dp)
-                        .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(att.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            "MIME: ${att.mimeType}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+        if (isLandscapeWide) {
+            itemsIndexed(attachments.chunked(2), key = { idx, pair -> "att_row_${idx}_${pair.first().id}" }) { _, pair ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { att ->
+                        Card(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.padding(14.dp).fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(att.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("MIME: ${att.mimeType}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                IconButton(onClick = { onRemoveAttachment(att) }) {
+                                    Icon(MkvIcons.Delete, contentDescription = s.swipeRemove, tint = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
                     }
-                    IconButton(onClick = { onRemoveAttachment(att) }) {
-                        Icon(
-                            MkvIcons.Delete,
-                            contentDescription = s.swipeRemove,
-                            tint = MaterialTheme.colorScheme.error
-                        )
+                    if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        } else {
+            itemsIndexed(attachments, key = { _, item -> item.id }) { _, att ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .padding(14.dp)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(att.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "MIME: ${att.mimeType}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { onRemoveAttachment(att) }) {
+                            Icon(
+                                MkvIcons.Delete,
+                                contentDescription = s.swipeRemove,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }
@@ -1346,17 +1726,56 @@ fun JobsScreen(
     history: List<JobHistoryEntry>,
     canQueueCurrent: Boolean,
     isProcessing: Boolean,
+    isLandscapeWide: Boolean = false,
     onQueueCurrentWorkspace: () -> Unit,
     onOpenBatchWizard: () -> Unit,
     onRunQueue: () -> Unit,
     onCancelRunningJob: () -> Unit,
     onRetryJob: (MuxJob) -> Unit,
+    onDuplicateJob: (MuxJob) -> Unit = {},
     onRemoveJob: (MuxJob) -> Unit,
     onShareHistoryEntry: (JobHistoryEntry) -> Unit,
+    canDuplicateHistoryEntry: (JobHistoryEntry) -> Boolean = { false },
+    onDuplicateHistoryEntry: (JobHistoryEntry) -> Unit = {},
     onRemoveHistoryEntry: (JobHistoryEntry) -> Unit,
     onClearHistory: () -> Unit
 ) {
     val s = LocalMkvStrings.current
+    if (isLandscapeWide) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                CurrentJobsSubScreen(
+                    jobs = jobs,
+                    canQueueCurrent = canQueueCurrent,
+                    isProcessing = isProcessing,
+                    onQueueCurrent = onQueueCurrentWorkspace,
+                    onOpenBatchWizard = onOpenBatchWizard,
+                    onRunQueue = onRunQueue,
+                    onCancelRunningJob = onCancelRunningJob,
+                    onRetryJob = onRetryJob,
+                    onDuplicateJob = onDuplicateJob,
+                    onRemoveJob = onRemoveJob
+                )
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                HistorySubScreen(
+                    history = history,
+                    onShareEntry = onShareHistoryEntry,
+                    canDuplicateEntry = canDuplicateHistoryEntry,
+                    onDuplicateEntry = onDuplicateHistoryEntry,
+                    onRemoveEntry = onRemoveHistoryEntry,
+                    onClearHistory = onClearHistory
+                )
+            }
+        }
+        return
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -1394,11 +1813,14 @@ fun JobsScreen(
                     onRunQueue = onRunQueue,
                     onCancelRunningJob = onCancelRunningJob,
                     onRetryJob = onRetryJob,
+                    onDuplicateJob = onDuplicateJob,
                     onRemoveJob = onRemoveJob
                 )
                 JobsSection.HISTORY -> HistorySubScreen(
                     history = history,
                     onShareEntry = onShareHistoryEntry,
+                    canDuplicateEntry = canDuplicateHistoryEntry,
+                    onDuplicateEntry = onDuplicateHistoryEntry,
                     onRemoveEntry = onRemoveHistoryEntry,
                     onClearHistory = onClearHistory
                 )
@@ -1417,6 +1839,7 @@ private fun CurrentJobsSubScreen(
     onRunQueue: () -> Unit,
     onCancelRunningJob: () -> Unit,
     onRetryJob: (MuxJob) -> Unit,
+    onDuplicateJob: (MuxJob) -> Unit,
     onRemoveJob: (MuxJob) -> Unit
 ) {
     val s = LocalMkvStrings.current
@@ -1562,6 +1985,9 @@ private fun CurrentJobsSubScreen(
                                     Text(s.cancel, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                                 }
                             } else {
+                                IconButton(onClick = { onDuplicateJob(job) }) {
+                                    Icon(MkvIcons.Copy, contentDescription = s.duplicate, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                }
                                 IconButton(onClick = { onRemoveJob(job) }) {
                                     Icon(MkvIcons.Delete, contentDescription = s.swipeRemove, tint = MaterialTheme.colorScheme.error)
                                 }
@@ -1614,6 +2040,8 @@ private fun CurrentJobsSubScreen(
 private fun HistorySubScreen(
     history: List<JobHistoryEntry>,
     onShareEntry: (JobHistoryEntry) -> Unit,
+    canDuplicateEntry: (JobHistoryEntry) -> Boolean = { false },
+    onDuplicateEntry: (JobHistoryEntry) -> Unit = {},
     onRemoveEntry: (JobHistoryEntry) -> Unit,
     onClearHistory: () -> Unit
 ) {
@@ -1724,6 +2152,11 @@ private fun HistorySubScreen(
                                 )
                             }
                         }
+                        if (canDuplicateEntry(entry)) {
+                            IconButton(onClick = { onDuplicateEntry(entry) }) {
+                                Icon(MkvIcons.Copy, contentDescription = s.duplicate, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            }
+                        }
                         if (entry.succeeded && entry.outputUriString.isNotBlank()) {
                             IconButton(onClick = { onShareEntry(entry) }) {
                                 Icon(MkvIcons.Share, contentDescription = s.share, tint = MaterialTheme.colorScheme.primary)
@@ -1744,6 +2177,7 @@ fun ToolsScreen(
     section: ToolsSection,
     onSelectSection: (ToolsSection) -> Unit,
     isProcessing: Boolean,
+    isLandscapeWide: Boolean = false,
     headerSource: SourceFile?,
     headerTracks: List<MediaTrack>,
     headerTitle: String,
@@ -1795,6 +2229,7 @@ fun ToolsScreen(
                     headerOutputName = headerOutputName,
                     canUseCurrentSource = canUseCurrentSource,
                     isProcessing = isProcessing,
+                    isLandscapeWide = isLandscapeWide,
                     onPickFile = onPickHeaderFile,
                     onUseCurrentSource = onLoadCurrentForHeaderEdit,
                     onTitleChange = onHeaderTitleChange,
@@ -1809,7 +2244,8 @@ fun ToolsScreen(
                     chapters = chapters,
                     tags = tags,
                     attachments = attachments,
-                    globalTitle = globalTitle
+                    globalTitle = globalTitle,
+                    isLandscapeWide = isLandscapeWide
                 )
             }
         }
@@ -1824,6 +2260,7 @@ private fun HeaderEditorSubScreen(
     headerOutputName: String,
     canUseCurrentSource: Boolean,
     isProcessing: Boolean,
+    isLandscapeWide: Boolean = false,
     onPickFile: () -> Unit,
     onUseCurrentSource: () -> Unit,
     onTitleChange: (String) -> Unit,
@@ -1831,6 +2268,83 @@ private fun HeaderEditorSubScreen(
     onEditTrack: (MediaTrack) -> Unit,
     onApplyEdits: () -> Unit
 ) {
+    if (isLandscapeWide && headerSource != null) {
+        val s = LocalMkvStrings.current
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            LazyColumn(
+                modifier = Modifier.weight(0.45f).fillMaxHeight(),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(s.headerEditorTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(onClick = onPickFile, enabled = !isProcessing, modifier = Modifier.weight(1f)) { Text(s.openFile) }
+                                if (canUseCurrentSource) {
+                                    OutlinedButton(onClick = onUseCurrentSource, enabled = !isProcessing, modifier = Modifier.weight(1f)) { Text(s.loadMuxerFirst) }
+                                }
+                            }
+                        }
+                    }
+                }
+                item {
+                    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("${headerSource.name}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            OutlinedTextField(value = headerTitle, onValueChange = onTitleChange, label = { Text(s.segmentTitle) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = headerOutputName, onValueChange = onOutputNameChange, label = { Text(s.outputFilename) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            Button(onClick = onApplyEdits, enabled = !isProcessing && headerTracks.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                                Text(if (isProcessing) s.savingHeaders else s.saveHeaderEdits)
+                            }
+                        }
+                    }
+                }
+            }
+            LazyColumn(
+                modifier = Modifier.weight(0.55f).fillMaxHeight(),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    Text("${s.segStreams} (${headerTracks.size}) • ${s.tapToEditHeaders}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                }
+                itemsIndexed(headerTracks, key = { _, t -> "lhdr_${t.id}" }) { _, track ->
+                    Card(modifier = Modifier.fillMaxWidth().clickable { onEditTrack(track) }) {
+                        Row(modifier = Modifier.padding(12.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                val tName = if (track.title.isNotBlank()) " • ${track.title}" else ""
+                                Text("#${track.streamIndex} ${track.type.uppercase()} • ${track.codec} [${track.language}]$tName", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                                val flags = buildList {
+                                    if (track.isDefault) add("Default")
+                                    if (track.isForced) add("Forced")
+                                    if (track.isHearingImpaired) add("SDH")
+                                    if (track.isVisualImpaired) add("AD")
+                                    if (track.isCommentary) add("Commentary")
+                                    if (track.isOriginal) add("Original")
+                                    if (track.aspectRatio.isNotBlank()) add("AR: ${track.aspectRatio}")
+                                    if (track.rotation.isNotBlank()) add("Rot: ${track.rotation}°")
+                                }
+                                Text(
+                                    if (flags.isNotEmpty()) flags.joinToString(" • ") else s.noFlagsSet,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (flags.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(MkvIcons.Edit, contentDescription = s.editTrackHeadersTitle, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
@@ -1961,7 +2475,8 @@ private fun MediaInfoSubScreen(
     chapters: List<ChapterItem>,
     tags: List<TagEntry>,
     attachments: List<AttachmentItem>,
-    globalTitle: String
+    globalTitle: String,
+    isLandscapeWide: Boolean = false
 ) {
     val clipboard = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
@@ -1999,6 +2514,193 @@ private fun MediaInfoSubScreen(
         InspectorSort.TYPE -> list.sortedWith(compareBy({ typeRank(it.type) }, { it.streamIndex }))
         InspectorSort.LANGUAGE -> list.sortedWith(compareBy({ it.language.lowercase(Locale.US) }, { typeRank(it.type) }, { it.streamIndex }))
         InspectorSort.BITRATE -> list.sortedWith(compareByDescending<MediaTrack> { it.bitrateBps }.thenBy { it.streamIndex })
+    }
+
+    if (isLandscapeWide && !showRaw && (sources.isNotEmpty() || tracks.isNotEmpty() || metaCount > 0)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(MkvIcons.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Text(s.inspectorTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = !showRaw, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); showRaw = false }, label = { Text(s.inspectorStructured, style = MaterialTheme.typography.labelSmall) })
+                    FilterChip(selected = showRaw, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); showRaw = true }, label = { Text(s.inspectorRaw, style = MaterialTheme.typography.labelSmall) })
+                }
+            }
+            Row(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(0.38f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                InspectorStatBox(label = s.inspectorFiles, value = "${sources.size}", modifier = Modifier.weight(1f))
+                                InspectorStatBox(label = s.inspectorStreams, value = "${tracks.size}", modifier = Modifier.weight(1f))
+                                InspectorStatBox(label = s.inspectorTotalSize, value = if (totalSizeBytes > 0L) MkvEngine.formatBytes(totalSizeBytes) else "—", modifier = Modifier.weight(1.2f))
+                            }
+                            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                InspectorBadge("${s.video}: $videoCount", Color(0xFF4FC3F7))
+                                InspectorBadge("${s.audio}: $audioCount", Color(0xFF81C784))
+                                InspectorBadge("${s.subsShort}: $subCount", Color(0xFFFFB74D))
+                                InspectorBadge("${s.segChapters}: ${chapters.size}", MaterialTheme.colorScheme.primary)
+                                InspectorBadge("${s.segTags}: ${tags.size}", MaterialTheme.colorScheme.primary)
+                                if (attachments.isNotEmpty()) {
+                                    InspectorBadge("${s.segAttachments}: ${attachments.size}", MaterialTheme.colorScheme.secondary)
+                                }
+                            }
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        InspectorCategory.entries.forEach { cat ->
+                            val count = when (cat) {
+                                InspectorCategory.ALL -> tracks.size + metaCount
+                                InspectorCategory.VIDEO -> videoCount
+                                InspectorCategory.AUDIO -> audioCount
+                                InspectorCategory.SUBTITLE -> subCount
+                                InspectorCategory.META -> metaCount
+                            }
+                            val catLabel = when (cat) {
+                                InspectorCategory.ALL -> s.all
+                                InspectorCategory.VIDEO -> s.video
+                                InspectorCategory.AUDIO -> s.audio
+                                InspectorCategory.SUBTITLE -> s.subsShort
+                                InspectorCategory.META -> s.meta
+                            }
+                            FilterChip(selected = category == cat, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); category = cat }, label = { Text("$catLabel ($count)", style = MaterialTheme.typography.labelSmall) })
+                        }
+                    }
+                    if (category != InspectorCategory.META) {
+                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(s.sortLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 2.dp))
+                            InspectorSort.entries.forEach { mode ->
+                                val modeLabel = when (mode) {
+                                    InspectorSort.INDEX -> s.sortStreamIndex
+                                    InspectorSort.TYPE -> s.sortType
+                                    InspectorSort.LANGUAGE -> s.sortLanguage
+                                    InspectorSort.BITRATE -> s.sortBitrate
+                                }
+                                FilterChip(selected = sortMode == mode, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); sortMode = mode }, label = { Text(modeLabel, style = MaterialTheme.typography.labelSmall) })
+                            }
+                        }
+                    }
+                }
+                LazyColumn(
+                    modifier = Modifier.weight(0.62f).fillMaxHeight(),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (category != InspectorCategory.META) {
+                        itemsIndexed(sources, key = { _, src -> "linsp_${src.id}" }) { sIdx, src ->
+                            val sourceTracks = tracks.filter { t ->
+                                t.sourceId == src.id && when (category) {
+                                    InspectorCategory.ALL -> true
+                                    InspectorCategory.VIDEO -> t.type == "video"
+                                    InspectorCategory.AUDIO -> t.type == "audio"
+                                    InspectorCategory.SUBTITLE -> t.type == "subtitle"
+                                    InspectorCategory.META -> false
+                                }
+                            }
+                            if (category != InspectorCategory.ALL && sourceTracks.isEmpty()) return@itemsIndexed
+                            val isExpanded = expandedSources[src.id] ?: true
+                            val srcColor = colorForSource(src.colorIndex)
+                            val sortedTracks = sortTracks(sourceTracks)
+                            val effectiveBitrate = when {
+                                src.overallBitrateBps > 0L -> src.overallBitrateBps
+                                src.durationSec > 0.0 && src.sizeBytes > 0L -> ((src.sizeBytes * 8.0) / src.durationSec).toLong()
+                                else -> 0L
+                            }
+                            val containerBadge = src.formatName.substringBefore(',').ifBlank { src.name.substringAfterLast('.', "file") }.uppercase(Locale.US)
+                            ElevatedCard(modifier = Modifier.fillMaxWidth().animateContentSize(tween(220))) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clickable { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); expandedSources[src.id] = !isExpanded },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(srcColor))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(src.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${sourceTracks.size} ${s.streamsWord} • ${if (isExpanded) s.inspectorTapCollapse else s.inspectorTapExpand}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        InspectorBadge(containerBadge, srcColor)
+                                    }
+                                    AnimatedVisibility(visible = isExpanded) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(s.inspectorContainer, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    InspectorMetaCell(label = s.inspectorFormat, value = src.formatName.ifBlank { "—" }, modifier = Modifier.weight(1f))
+                                                    InspectorMetaCell(label = s.inspectorDuration, value = if (src.durationSec > 0.0) MkvEngine.formatTimestamp((src.durationSec * 1000.0).toLong()) else "—", modifier = Modifier.weight(1f))
+                                                }
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    InspectorMetaCell(label = s.inspectorFileSize, value = MkvEngine.formatBytes(src.sizeBytes), modifier = Modifier.weight(1f))
+                                                    InspectorMetaCell(label = s.inspectorOverallBitrate, value = MkvEngine.formatBitrate(effectiveBitrate), modifier = Modifier.weight(1f))
+                                                }
+                                                if (sIdx == 0 && globalTitle.isNotBlank()) {
+                                                    InspectorMetaCell(label = s.segmentTitle, value = globalTitle, modifier = Modifier.fillMaxWidth())
+                                                }
+                                            }
+                                            if (sortedTracks.isEmpty()) {
+                                                Text(s.inspectorNoStreamMatch, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            } else {
+                                                sortedTracks.forEach { trk ->
+                                                    val accent = when (trk.type) {
+                                                        "video" -> Color(0xFF4FC3F7)
+                                                        "audio" -> Color(0xFF81C784)
+                                                        else -> Color(0xFFFFB74D)
+                                                    }
+                                                    InspectorStreamRow(track = trk, accent = accent)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if ((category == InspectorCategory.ALL || category == InspectorCategory.META) && metaCount > 0) {
+                        item {
+                            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(s.inspectorMetaExtras, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                    if (chapters.isNotEmpty()) {
+                                        Text("${s.segChapters}: ${chapters.size}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    if (tags.isNotEmpty()) {
+                                        Text("${s.segTags}: ${tags.size}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    if (attachments.isNotEmpty()) {
+                                        Text("${s.segAttachments}: ${attachments.size}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
     }
 
     LazyColumn(
@@ -2714,6 +3416,7 @@ fun ChaptersAndTagsScreen(
     onSelectSection: (ChaptersTagsSection) -> Unit,
     chapters: List<ChapterItem>,
     primaryDurationMs: Long,
+    isLandscapeWide: Boolean = false,
     onAddChapter: () -> Unit,
     onAutoGenerate: (List<ChapterItem>) -> Unit,
     onImportChapters: () -> Unit,
@@ -2729,6 +3432,95 @@ fun ChaptersAndTagsScreen(
     var newTagVal by remember { mutableStateOf("") }
 
     val s = LocalMkvStrings.current
+
+    if (isLandscapeWide) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("${s.chapterEditorTitle} (${chapters.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Button(onClick = onAddChapter) {
+                        Icon(MkvIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(s.addChapter)
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onImportChapters, modifier = Modifier.weight(1f)) { Text(s.importChapters, maxLines = 1) }
+                    OutlinedButton(onClick = { onExportChapters(false) }, enabled = chapters.isNotEmpty(), modifier = Modifier.weight(1f)) { Text(s.saveTxt, maxLines = 1) }
+                    OutlinedButton(onClick = { onExportChapters(true) }, enabled = chapters.isNotEmpty(), modifier = Modifier.weight(1f)) { Text(s.saveXml, maxLines = 1) }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(value = autoCount, onValueChange = { autoCount = it }, label = { Text(s.partsCount) }, singleLine = true, modifier = Modifier.width(84.dp))
+                    OutlinedButton(onClick = {
+                        val n = autoCount.trim().toIntOrNull() ?: 10
+                        onAutoGenerate(MkvEngine.generateEqualChapters(primaryDurationMs, n))
+                    }, modifier = Modifier.weight(1f)) { Text(s.autoGenerateChapters, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                }
+                LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(chapters, key = { _, ch -> "lch_${ch.id}" }) { idx, ch ->
+                        Card(modifier = Modifier.fillMaxWidth().clickable { onEditChapter(ch) }) {
+                            Row(modifier = Modifier.padding(12.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("#${idx + 1} • ${ch.title}", fontWeight = FontWeight.SemiBold)
+                                    Text("${MkvEngine.formatTimestamp(ch.startMs)}  →  ${MkvEngine.formatTimestamp(ch.endMs)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                }
+                                IconButton(onClick = { onEditChapter(ch) }) { Icon(MkvIcons.Edit, contentDescription = s.editChapterTitle, modifier = Modifier.size(18.dp)) }
+                                IconButton(onClick = { onDeleteChapter(ch) }) { Icon(MkvIcons.Delete, contentDescription = s.delete, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("${s.globalTagsTitle} (${tags.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    QuickTagPresets.forEach { preset ->
+                        FilterChip(selected = newTagKey.equals(preset, ignoreCase = true), onClick = { newTagKey = preset }, shape = CircleShape, label = { Text(preset, style = MaterialTheme.typography.labelSmall) })
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(value = newTagKey, onValueChange = { newTagKey = it }, label = { Text(s.tagKey) }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = newTagVal, onValueChange = { newTagVal = it }, label = { Text(s.tagValue) }, singleLine = true, modifier = Modifier.weight(1f))
+                    Button(onClick = { onAddTag(newTagKey, newTagVal); newTagKey = ""; newTagVal = "" }) { Text(s.addTag) }
+                }
+                LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(tags, key = { _, t -> "ltag_${t.id}" }) { _, tag ->
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(tag.key.uppercase(), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                    Text(tag.value, style = MaterialTheme.typography.bodyMedium)
+                                }
+                                IconButton(onClick = { onRemoveTag(tag) }) { Icon(MkvIcons.Delete, contentDescription = s.swipeRemove, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -2947,6 +3739,7 @@ fun SettingsScreen(
     prefs: MkvPreferences,
     hasNotificationPermission: Boolean,
     manifestHasNotificationPermission: Boolean,
+    isLandscapeWide: Boolean = false,
     onRequestNotificationPermission: () -> Unit,
     onOpenAndroidNotificationSettings: () -> Unit,
     onSendTestNotification: () -> Unit,
@@ -2957,14 +3750,7 @@ fun SettingsScreen(
     val haptics = LocalHapticFeedback.current
     val detectedDeviceLang = remember { AppLanguage.detectDevice() }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        // Language selector card (defaults to System / auto-detected device language)
+    val languageCard: @Composable () -> Unit = {
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -3016,7 +3802,9 @@ fun SettingsScreen(
                 }
             }
         }
+    }
 
+    val notificationsCard: @Composable () -> Unit = {
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -3074,38 +3862,28 @@ fun SettingsScreen(
                     }
                 } else if (prefs.notificationsEnabled && !hasNotificationPermission) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = onRequestNotificationPermission,
-                            modifier = Modifier.weight(1f)
-                        ) {
+                        Button(onClick = onRequestNotificationPermission, modifier = Modifier.weight(1f)) {
                             Text(s.allowAlerts, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        OutlinedButton(
-                            onClick = onOpenAndroidNotificationSettings,
-                            modifier = Modifier.weight(1f)
-                        ) {
+                        OutlinedButton(onClick = onOpenAndroidNotificationSettings, modifier = Modifier.weight(1f)) {
                             Text(s.systemSettings, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 } else if (prefs.notificationsEnabled) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = onSendTestNotification,
-                            modifier = Modifier.weight(1f)
-                        ) {
+                        OutlinedButton(onClick = onSendTestNotification, modifier = Modifier.weight(1f)) {
                             Text(s.sendTestAlert, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        OutlinedButton(
-                            onClick = onOpenAndroidNotificationSettings,
-                            modifier = Modifier.weight(1f)
-                        ) {
+                        OutlinedButton(onClick = onOpenAndroidNotificationSettings, modifier = Modifier.weight(1f)) {
                             Text(s.systemSettings, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
         }
+    }
 
+    val appearanceCard: @Composable () -> Unit = {
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -3168,7 +3946,9 @@ fun SettingsScreen(
                 }
             }
         }
+    }
 
+    val defaultsCard: @Composable () -> Unit = {
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -3202,7 +3982,9 @@ fun SettingsScreen(
                 }
             }
         }
+    }
 
+    val aboutCard: @Composable () -> Unit = {
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -3216,7 +3998,7 @@ fun SettingsScreen(
                     Text(s.aboutTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
                         Text(
-                            "v1.2.1",
+                            "v1.2.2",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -3247,6 +4029,41 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (isLandscapeWide) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                languageCard()
+                notificationsCard()
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                appearanceCard()
+                defaultsCard()
+                aboutCard()
+            }
+        }
+        return
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        languageCard()
+        notificationsCard()
+        appearanceCard()
+        defaultsCard()
+        aboutCard()
     }
 }
 
@@ -3756,6 +4573,11 @@ fun TrackEditDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Text(
+                    s.quickLanguages,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3907,3 +4729,122 @@ fun ChapterEditDialog(
         }
     )
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ActivityLogModalBottomSheet(
+    logs: List<StatusLogEntry>,
+    onCopyAll: () -> Unit,
+    onClearLog: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val s = LocalMkvStrings.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(s.activityLogTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (logs.isNotEmpty()) {
+                        TextButton(onClick = onCopyAll) {
+                            Icon(MkvIcons.Copy, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(s.copy)
+                        }
+                        TextButton(onClick = onClearLog) {
+                            Text(s.clearLog)
+                        }
+                    }
+                }
+            }
+            if (logs.isEmpty()) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = s.noLogsYet,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    itemsIndexed(logs, key = { _, e -> e.id }) { _, entry ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Text(
+                                    text = entry.timeLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = entry.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ConfirmActionDialog(
+    title: String,
+    body: String,
+    confirmLabel: String,
+    cancelLabel: String,
+    isDestructive: Boolean = true,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, fontWeight = FontWeight.Bold) },
+        text = { Text(body, style = MaterialTheme.typography.bodyMedium) },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = if (isDestructive) {
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                } else {
+                    ButtonDefaults.buttonColors()
+                }
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(cancelLabel) }
+        }
+    )
+}
+

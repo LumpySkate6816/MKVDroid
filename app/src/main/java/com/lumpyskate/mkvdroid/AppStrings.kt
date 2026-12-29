@@ -301,7 +301,21 @@ data class MkvStrings(
     val statusRestoredPrefix: String,
     val statusRemovedPrefix: String,
     val statusExtractingPrefix: String,
-    val statusProcessingPrefix: String
+    val statusProcessingPrefix: String,
+
+    // v1.2.2 QOL, Landscape & Predictive Back
+    val activityLogTitle: String,
+    val tapToViewLog: String,
+    val clearLog: String,
+    val noLogsYet: String,
+    val duplicate: String,
+    val statusDuplicatedPrefix: String,
+    val confirmClearWorkspaceTitle: String,
+    val confirmClearWorkspaceBody: String,
+    val confirmClearHistoryTitle: String,
+    val confirmClearHistoryBody: String,
+    val quickLanguages: String,
+    val predictiveBackHint: String
 ) {
     fun jobStatusLabel(status: JobStatus): String = when (status) {
         JobStatus.PENDING -> jobStatusPending
@@ -547,7 +561,19 @@ object MkvI18n {
         statusRestoredPrefix = "Restored",
         statusRemovedPrefix = "Removed",
         statusExtractingPrefix = "Extracting",
-        statusProcessingPrefix = "Processing"
+        statusProcessingPrefix = "Processing",
+        activityLogTitle = "Activity Log",
+        tapToViewLog = "Tap to inspect logs",
+        clearLog = "Clear Log",
+        noLogsYet = "No activity logged yet.",
+        duplicate = "Duplicate",
+        statusDuplicatedPrefix = "Duplicated:",
+        confirmClearWorkspaceTitle = "Clear Workspace?",
+        confirmClearWorkspaceBody = "This clears all loaded files, track edits, attachments, chapters, and tags from the current session.",
+        confirmClearHistoryTitle = "Clear Job History?",
+        confirmClearHistoryBody = "All saved past job entries will be permanently removed from history.",
+        quickLanguages = "Quick Languages",
+        predictiveBackHint = "Back returns to Muxer"
     )
 
     val HUNGARIAN = MkvStrings(
@@ -776,7 +802,19 @@ object MkvI18n {
         statusRestoredPrefix = "Visszaállítva:",
         statusRemovedPrefix = "Eltávolítva:",
         statusExtractingPrefix = "Kibontás:",
-        statusProcessingPrefix = "Feldolgozás:"
+        statusProcessingPrefix = "Feldolgozás:",
+        activityLogTitle = "Tevékenységnapló",
+        tapToViewLog = "Koppints a naplóhoz",
+        clearLog = "Napló törlése",
+        noLogsYet = "Még nincs naplózott tevékenység.",
+        duplicate = "Duplikálás",
+        statusDuplicatedPrefix = "Duplikálva:",
+        confirmClearWorkspaceTitle = "Munkaterület törlése?",
+        confirmClearWorkspaceBody = "Ez eltávolítja az összes betöltött fájlt, sáv-módosítást, mellékletet, fejezetet és címkét ebből a munkamenetből.",
+        confirmClearHistoryTitle = "Előzmények törlése?",
+        confirmClearHistoryBody = "Az összes mentett korábbi feladat véglegesen törlődik az előzményekből.",
+        quickLanguages = "Gyors nyelvek",
+        predictiveBackHint = "Vissza: Muxer lap"
     )
 
     val GERMAN = ENGLISH.copy(
@@ -990,7 +1028,19 @@ object MkvI18n {
         statusRestoredPrefix = "Wiederhergestellt:",
         statusRemovedPrefix = "Entfernt:",
         statusExtractingPrefix = "Extrahiere:",
-        statusProcessingPrefix = "Verarbeite:"
+        statusProcessingPrefix = "Verarbeite:",
+        activityLogTitle = "Aktivitätsprotokoll",
+        tapToViewLog = "Tippen für Protokoll",
+        clearLog = "Protokoll leeren",
+        noLogsYet = "Noch keine Aktivitäten.",
+        duplicate = "Duplizieren",
+        statusDuplicatedPrefix = "Dupliziert:",
+        confirmClearWorkspaceTitle = "Arbeitsbereich leeren?",
+        confirmClearWorkspaceBody = "Alle geladenen Dateien, Spurbearbeitungen, Anhänge, Kapitel und Tags werden aus dieser Sitzung entfernt.",
+        confirmClearHistoryTitle = "Verlauf löschen?",
+        confirmClearHistoryBody = "Alle gespeicherten vergangenen Aufträge werden dauerhaft gelöscht.",
+        quickLanguages = "Schnellsprachen",
+        predictiveBackHint = "Zurück zum Muxer"
     )
 
     val SPANISH = ENGLISH.copy(
@@ -1170,7 +1220,19 @@ object MkvI18n {
         statusRestoredPrefix = "Restaurado:",
         statusRemovedPrefix = "Eliminado:",
         statusExtractingPrefix = "Extrayendo:",
-        statusProcessingPrefix = "Procesando:"
+        statusProcessingPrefix = "Procesando:",
+        activityLogTitle = "Registro de actividad",
+        tapToViewLog = "Toca para ver el registro",
+        clearLog = "Limpiar registro",
+        noLogsYet = "Sin actividad registrada.",
+        duplicate = "Duplicar",
+        statusDuplicatedPrefix = "Duplicado:",
+        confirmClearWorkspaceTitle = "¿Limpiar espacio de trabajo?",
+        confirmClearWorkspaceBody = "Se eliminarán todos los archivos cargados, ediciones de pistas, adjuntos, capítulos y etiquetas.",
+        confirmClearHistoryTitle = "¿Limpiar historial?",
+        confirmClearHistoryBody = "Todas las entradas guardadas del historial se eliminarán permanentemente.",
+        quickLanguages = "Idiomas rápidos",
+        predictiveBackHint = "Atrás vuelve a Muxer"
     )
 
     val FRENCH = ENGLISH.copy(
@@ -1312,7 +1374,19 @@ object MkvI18n {
         statusRestoredPrefix = "Restauré :",
         statusRemovedPrefix = "Retiré :",
         statusExtractingPrefix = "Extraction :",
-        statusProcessingPrefix = "Traitement :"
+        statusProcessingPrefix = "Traitement :",
+        activityLogTitle = "Journal d'activité",
+        tapToViewLog = "Appuyer pour le journal",
+        clearLog = "Effacer le journal",
+        noLogsYet = "Aucune activité enregistrée.",
+        duplicate = "Dupliquer",
+        statusDuplicatedPrefix = "Dupliqué :",
+        confirmClearWorkspaceTitle = "Vider l'espace de travail ?",
+        confirmClearWorkspaceBody = "Cela efface tous les fichiers, pistes, pièces jointes, chapitres et tags de la session en cours.",
+        confirmClearHistoryTitle = "Effacer l'historique ?",
+        confirmClearHistoryBody = "Toutes les tâches enregistrées dans l'historique seront supprimées.",
+        quickLanguages = "Langues rapides",
+        predictiveBackHint = "Retour vers Muxer"
     )
 
     val POLISH = ENGLISH.copy(
@@ -1454,7 +1528,19 @@ object MkvI18n {
         statusRestoredPrefix = "Przywrócono:",
         statusRemovedPrefix = "Usunięto:",
         statusExtractingPrefix = "Wyodrębnianie:",
-        statusProcessingPrefix = "Przetwarzanie:"
+        statusProcessingPrefix = "Przetwarzanie:",
+        activityLogTitle = "Dziennik aktywności",
+        tapToViewLog = "Dotknij, aby otworzyć dziennik",
+        clearLog = "Wyczyść dziennik",
+        noLogsYet = "Brak zapisanej aktywności.",
+        duplicate = "Duplikuj",
+        statusDuplicatedPrefix = "Zduplikowano:",
+        confirmClearWorkspaceTitle = "Wyczyścić obszar roboczy?",
+        confirmClearWorkspaceBody = "Usuwa wszystkie załadowane pliki, zmiany ścieżek, załączniki, rozdziały i tagi z bieżącej sesji.",
+        confirmClearHistoryTitle = "Wyczyścić historię zadań?",
+        confirmClearHistoryBody = "Wszystkie zapisane poprzednie zadania zostaną trwale usunięte.",
+        quickLanguages = "Szybkie języki",
+        predictiveBackHint = "Wstecz wraca do Muxer"
     )
 
     val ROMANIAN = ENGLISH.copy(
@@ -1596,7 +1682,19 @@ object MkvI18n {
         statusRestoredPrefix = "Restaurat:",
         statusRemovedPrefix = "Eliminat:",
         statusExtractingPrefix = "Extragere:",
-        statusProcessingPrefix = "Procesare:"
+        statusProcessingPrefix = "Procesare:",
+        activityLogTitle = "Jurnal de activitate",
+        tapToViewLog = "Atinge pentru jurnal",
+        clearLog = "Șterge jurnalul",
+        noLogsYet = "Nicio activitate înregistrată.",
+        duplicate = "Duplică",
+        statusDuplicatedPrefix = "Duplicat:",
+        confirmClearWorkspaceTitle = "Golești spațiul de lucru?",
+        confirmClearWorkspaceBody = "Șterge toate fișierele încărcate, editările pistelor, atașamentele, capitolele și etichetele din sesiunea curentă.",
+        confirmClearHistoryTitle = "Ștergi istoricul?",
+        confirmClearHistoryBody = "Toate sarcinile salvate anterior vor fi șterse definitiv.",
+        quickLanguages = "Limbi rapide",
+        predictiveBackHint = "Înapoi revine la Muxer"
     )
 
     fun resolveEffective(language: AppLanguage): AppLanguage {
